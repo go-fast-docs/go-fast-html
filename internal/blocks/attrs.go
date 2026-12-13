@@ -33,8 +33,10 @@ func textAttr(attr, element string) bool {
 }
 
 // attrNotes emits a note for each attribute of n whose text the page
-// keeps and does not draw (above), at n's place, with no display reason:
-// the page declares nothing about its display. The notes of an image
+// keeps and does not draw (above), at n's place, with the display reason
+// the page declares for n, the one a block of n's content has: the note
+// sets none of its own, and the title of an element the page declares
+// hidden is not given as shown. The notes of an image
 // map's area with an address have it as a link span over their whole
 // text, with Config.Spans; an area with an address and no text has no
 // note, and its address is not given. A value that only repeats
@@ -79,8 +81,8 @@ func (w *walker) attrNotes(n *dom.Node, label string) {
 		}
 		w.res.Controls += ctl
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
-			Attrs: map[string]string{gofastcore.AttrNoteType: NoteAttribute, AttrAttribute: strings.Clone(a.Name)},
-			Loc:   w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))}
+			Attrs:   map[string]string{gofastcore.AttrNoteType: NoteAttribute, AttrAttribute: strings.Clone(a.Name)},
+			Display: n.Display, Loc: w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))}
 		if link != "" {
 			b.Spans = []gofastcore.Span{{Start: 0, End: len(v), Href: link}}
 		}

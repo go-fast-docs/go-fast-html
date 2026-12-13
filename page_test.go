@@ -104,15 +104,30 @@ func TestLongNotesNoReason(t *testing.T) {
 	}
 }
 
-// A comment or an attribute inside a hidden element gets no reason: it is
-// a note, and the element's declaration is about its displayed content.
+// A comment inside a hidden element gets no reason: it is a note, and the
+// element's declaration is about its displayed content. The note of an
+// attribute's text carries the reason of the element the attribute is
+// on (go-fast-core's README, note types; none before 2026-12-13), so
+// that a hidden element's label is not given as shown.
 func TestNotesInsideHiddenNoReason(t *testing.T) {
 	doc := extract(t, `<p>Hi</p><span hidden><!--lit-part Pz0gobCCM4E=--></span>`+
 		`<div style="display:none"><button aria-label="Show navigation menu"></button></div>`, nil)
+	notes := 0
 	for _, b := range doc.AllBlocks() {
-		if b.Kind == gofastcore.KindNote && b.Display != 0 {
-			t.Errorf("%q has %s", b.Text, b.Display)
+		if b.Kind != gofastcore.KindNote {
+			continue
 		}
+		notes++
+		want := gofastcore.Display(0)
+		if b.Attrs[gofastcore.AttrNoteType] == gofastcore.NoteAttribute {
+			want = gofastcore.DisplayHidden
+		}
+		if b.Display != want {
+			t.Errorf("%q has display reason %q, want %q", b.Text, b.Display, want)
+		}
+	}
+	if notes != 2 {
+		t.Errorf("%d notes, want the comment's and the label's", notes)
 	}
 }
 

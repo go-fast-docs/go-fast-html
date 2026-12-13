@@ -118,14 +118,14 @@ func TestAltNoteShape(t *testing.T) {
 			t.Errorf("%s: Loc %+v cites %q; the image block's is %+v", c.format, b.Loc, got, image.Loc)
 		}
 		// The title's note has the same kind and keys, and, as every
-		// other attribute note, no display reason.
+		// attribute note, its element's display reason.
 		titles := 0
 		for _, o := range doc.Parts[0].Blocks {
 			if o.Attrs["attribute"] != "title" {
 				continue
 			}
 			titles++
-			if o.Kind != b.Kind || o.Attrs[gofastcore.AttrNoteType] != b.Attrs[gofastcore.AttrNoteType] || len(o.Attrs) != len(b.Attrs) || o.Display != 0 {
+			if o.Kind != b.Kind || o.Attrs[gofastcore.AttrNoteType] != b.Attrs[gofastcore.AttrNoteType] || len(o.Attrs) != len(b.Attrs) || o.Display != image.Display {
 				t.Errorf("%s: title note %+v, alt note %+v", c.format, o, b)
 			}
 		}

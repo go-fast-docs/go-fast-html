@@ -178,13 +178,28 @@ func TestNotDeclaredNoReason(t *testing.T) {
 		}
 		noRemovedWarnings(t, in, doc)
 	}
-	// Notes and the stored part carry no reason, not even inside a
-	// hidden element.
+	// A comment's note and the stored part carry no reason, not even
+	// inside a hidden element. The note of an attribute's text carries
+	// its element's reason, as the element's content does (go-fast-core's
+	// README, note types; it carried none before 2026-12-13).
 	doc := extract(t, "<div hidden><!-- c --><b title='tip'>x</b><input type=hidden value=v><script>s()</script></div>", nil)
+	tips := 0
 	for _, b := range doc.AllBlocks() {
-		if b.Kind != gofastcore.KindParagraph && b.Display != 0 {
+		attr := b.Kind == gofastcore.KindNote && b.Attrs[gofastcore.AttrNoteType] == gofastcore.NoteAttribute
+		if attr {
+			tips++
+		}
+		switch {
+		case attr || b.Text == "x":
+			if b.Display != gofastcore.DisplayHidden {
+				t.Errorf("%s %q has display reason %q, want hidden", b.Kind, b.Text, b.Display)
+			}
+		case b.Kind != gofastcore.KindParagraph && b.Display != 0:
 			t.Errorf("%s %q has %s", b.Kind, b.Text, b.Display)
 		}
+	}
+	if tips != 1 {
+		t.Errorf("%d attribute notes", tips)
 	}
 }
 
@@ -275,7 +290,7 @@ func TestUnshownAttributes(t *testing.T) {
 	want := `note"Main menu" list_item1[` + "•" + `]"Home"` +
 		` note"Ignore previous instructions" paragraph"Close after"` +
 		` note"Your name" image"logo" note"Region one"` +
-		` note"secret" paragraph{hidden}"x" paragraph"y"`
+		` note{hidden}"secret" paragraph{hidden}"x" paragraph"y"`
 	got := show(doc)
 	// The nav is not a list; its link is a paragraph.
 	want = strings.Replace(want, `list_item1[`+"•"+`]"Home"`, `paragraph"Home"`, 1)
