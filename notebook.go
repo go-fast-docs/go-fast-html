@@ -780,6 +780,7 @@ func (r *nbReader) merge(w walked) {
 	a.PageLabelsLeftOut += s.PageLabelsLeftOut
 	a.Controls += s.Controls
 	a.Images += s.Images
+	a.Pictures += s.Pictures
 	a.Stylesheets += s.Stylesheets
 	a.Stored = append(a.Stored, s.Stored...)
 	a.FrameDepth = a.FrameDepth || s.FrameDepth

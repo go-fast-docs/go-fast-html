@@ -236,7 +236,7 @@ func (w *walker) altNote(n *dom.Node) {
 	if v == "" {
 		return
 	}
-	w.later(gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
+	w.laterAlt(gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
 		Attrs:   map[string]string{gofastcore.AttrNoteType: NoteAttribute, AttrAttribute: "alt"},
 		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
 }

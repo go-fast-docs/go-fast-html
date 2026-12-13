@@ -1003,15 +1003,13 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 			fmt.Sprintf("%d images could not be decoded or read; their blocks have no data", noData))
 	}
 	if !res.Cut && !cut {
-		hasText := false
-		for i := range part.Blocks {
-			if part.Blocks[i].Kind != gofastcore.KindImage || part.Blocks[i].Text != "" {
-				hasText = true
-				break
-			}
-		}
+		// A block that is not a picture's is content. An image block,
+		// with alt text or without, and with ImagesNone the note of an
+		// image's alt text, are the picture's: the alt text is the
+		// image's, not text of the part (go-fast-core's README,
+		// part.image_only).
 		switch {
-		case hasText:
+		case len(part.Blocks) > res.Pictures:
 		case res.Images > 0:
 			part.Warn(gofastcore.SeverityWarning, gofastcore.WarnPartImageOnly, fmt.Sprintf("%d images, no text", res.Images))
 		default:
