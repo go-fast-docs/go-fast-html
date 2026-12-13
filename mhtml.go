@@ -439,7 +439,11 @@ func (e *Extractor) mhtml(ctx context.Context, doc *gofastcore.Document, src []b
 		// image a browser showed by itself).
 		rp := &a.parts[root]
 		shown[root] = true
-		if strings.HasPrefix(rp.mediatype, "image/") && opts.Images != gofastcore.ImagesNone {
+		if strings.HasPrefix(rp.mediatype, "image/") && opts.Images == gofastcore.ImagesNone {
+			// A picture and nothing else, whatever Options.Images is:
+			// no block, and the same warning.
+			part.Warn(gofastcore.SeverityWarning, gofastcore.WarnPartImageOnly, "1 image, no text")
+		} else if strings.HasPrefix(rp.mediatype, "image/") {
 			ref := rp.ref()
 			img := &gofastcore.Image{ID: ref, MIME: rp.mediatype}
 			if opts.Images == gofastcore.ImagesData {

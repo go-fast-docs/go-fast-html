@@ -117,6 +117,11 @@ type Result struct {
 	Controls int
 	// Images counts img elements, whether or not blocks were made.
 	Images int
+	// Pictures counts the blocks that are a picture's: the image blocks,
+	// and with ImagesNone the notes of the images' alt text, which stand
+	// for them. A part whose blocks are all such has pictures and no
+	// text (part.image_only), whatever Config.Images is.
+	Pictures int
 	// Stylesheets counts style elements and linked stylesheets, whose
 	// rules are not evaluated.
 	Stylesheets int
@@ -207,15 +212,18 @@ type walker struct {
 	buf     *buf
 	owner   *dom.Node // block element whose text buf holds, if one does
 	pending []gofastcore.Block
-	lists   []listCtx
-	li      *liCtx
-	heading int
-	quote   int
-	caption int
-	cell    int  // inside a table cell: block boundaries are line breaks
-	inHead  bool // inside <head>
-	steps   int
-	stop    bool
+	// pendingAlt holds the indexes in pending of the notes of images'
+	// alt text (altNote), in order.
+	pendingAlt []int
+	lists      []listCtx
+	li         *liCtx
+	heading    int
+	quote      int
+	caption    int
+	cell       int  // inside a table cell: block boundaries are line breaks
+	inHead     bool // inside <head>
+	steps      int
+	stop       bool
 	// frame is the outermost element whose srcdoc or data: document is
 	// being read, in the page's own tree, and frameStart and frameEnd the
 	// bytes its blocks are located at (the element, or the attribute's
@@ -754,7 +762,11 @@ func (w *walker) flush() {
 }
 
 // emit appends a block if the budget allows; otherwise the walk stops.
-func (w *walker) emit(b gofastcore.Block) {
+func (w *walker) emit(b gofastcore.Block) { w.emitBlock(b, false) }
+
+// emitBlock is emit; alt says that b is the note of an image's alt text
+// (altNote), which is counted with the image blocks in Result.Pictures.
+func (w *walker) emitBlock(b gofastcore.Block, alt bool) {
 	if w.stop {
 		return
 	}
@@ -779,6 +791,9 @@ func (w *walker) emit(b gofastcore.Block) {
 			w.noteRefs[i].at = len(w.res.Blocks)
 		}
 	}
+	if alt || b.Kind == gofastcore.KindImage {
+		w.res.Pictures++
+	}
 	w.res.Blocks = append(w.res.Blocks, b)
 }
 
@@ -786,10 +801,26 @@ func (w *walker) emitPending() {
 	if w.cell > 0 {
 		return
 	}
+	alts := w.pendingAlt
 	for i := range w.pending {
-		w.emit(w.pending[i])
+		alt := len(alts) > 0 && alts[0] == i
+		if alt {
+			alts = alts[1:]
+		}
+		w.emitBlock(w.pending[i], alt)
 	}
 	w.pending = w.pending[:0]
+	w.pendingAlt = w.pendingAlt[:0]
+}
+
+// laterAlt is later for the note of an image's alt text.
+func (w *walker) laterAlt(b gofastcore.Block) {
+	if w.cell == 0 && w.buf.empty() {
+		w.emitBlock(b, true)
+		return
+	}
+	w.pendingAlt = append(w.pendingAlt, len(w.pending))
+	w.pending = append(w.pending, b)
 }
 
 // later queues a block to follow the block being read, or emits it now

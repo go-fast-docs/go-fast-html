@@ -1,6 +1,7 @@
 package gofasthtml
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -117,14 +118,14 @@ func TestAltNoteShape(t *testing.T) {
 			t.Errorf("%s: Loc %+v cites %q; the image block's is %+v", c.format, b.Loc, got, image.Loc)
 		}
 		// The title's note has the same kind and keys, and, as every
-		// other attribute note, no display reason.
+		// attribute note, its element's display reason.
 		titles := 0
 		for _, o := range doc.Parts[0].Blocks {
 			if o.Attrs["attribute"] != "title" {
 				continue
 			}
 			titles++
-			if o.Kind != b.Kind || o.Attrs[gofastcore.AttrNoteType] != b.Attrs[gofastcore.AttrNoteType] || len(o.Attrs) != len(b.Attrs) || o.Display != 0 {
+			if o.Kind != b.Kind || o.Attrs[gofastcore.AttrNoteType] != b.Attrs[gofastcore.AttrNoteType] || len(o.Attrs) != len(b.Attrs) || o.Display != image.Display {
 				t.Errorf("%s: title note %+v, alt note %+v", c.format, o, b)
 			}
 		}
@@ -135,15 +136,96 @@ func TestAltNoteShape(t *testing.T) {
 	if got := extract(t, `<img id=fig1 alt=kite src=k.png>`, opts).Parts[0].Blocks[0].Loc.Anchor; got != "fig1" {
 		t.Errorf("anchor %q", got)
 	}
-	// A picture with no text beside it is still reported, and one whose
-	// alt text is kept is not a part without text.
+	// A picture with nothing beside it is reported, with alt text or
+	// without: the note stands for the picture (TestImageOnly).
 	doc := extract(t, `<img src=k.png>`, opts)
 	if len(doc.Parts[0].Blocks) != 0 || len(warnings(doc, gofastcore.WarnPartImageOnly)) != 1 {
 		t.Errorf("no alt: %s, %+v", show(doc), doc.Parts[0].Warnings)
 	}
 	doc = extract(t, `<img alt=kite src=k.png>`, opts)
-	if len(warnings(doc, gofastcore.WarnPartImageOnly)) != 0 || len(warnings(doc, gofastcore.WarnPartNoText)) != 0 {
+	if len(warnings(doc, gofastcore.WarnPartImageOnly)) != 1 || len(warnings(doc, gofastcore.WarnPartNoText)) != 0 {
 		t.Errorf("alt kept: %+v", doc.Parts[0].Warnings)
+	}
+}
+
+// TestImageOnly: a part of pictures alone has part.image_only whether
+// the pictures have alt text or not, whatever Options.Images is: the alt
+// text is the image's, not text of the part. Any other block is content.
+func TestImageOnly(t *testing.T) {
+	modes := []gofastcore.ImageMode{gofastcore.ImagesMeta, gofastcore.ImagesData, gofastcore.ImagesNone}
+	check := func(name string, mode gofastcore.ImageMode, doc *gofastcore.Document, want string) {
+		t.Helper()
+		got := ""
+		for _, code := range []string{gofastcore.WarnPartImageOnly, gofastcore.WarnPartNoText} {
+			if n := len(warningsOf(doc.Parts[0], code)); n == 1 {
+				got += code
+			} else if n > 1 {
+				t.Errorf("%s, image mode %d: %d of %s", name, mode, n, code)
+			}
+		}
+		if got != want {
+			t.Errorf("%s, image mode %d: warning %q, want %q; blocks %s", name, mode, got, want, show(doc))
+		}
+	}
+	for _, c := range []struct{ name, format, in, want string }{
+		{"alt text", "html", `<img alt=kite src=k.png>`, gofastcore.WarnPartImageOnly},
+		{"no alt", "html", `<img src=k.png>`, gofastcore.WarnPartImageOnly},
+		{"empty alt", "html", `<img alt="" src=k.png>`, gofastcore.WarnPartImageOnly},
+		{"several", "html", `<div><img alt=kite src=k.png><img src=l.png></div><img alt=owl src=o.png>`, gofastcore.WarnPartImageOnly},
+		{"hidden", "html", `<img hidden alt=kite src=k.png>`, gofastcore.WarnPartImageOnly},
+		{"in a link", "html", `<a href="/home"><img alt=Home src=h.png></a>`, gofastcore.WarnPartImageOnly},
+		{"svg image", "html", `<svg><image href="k.png" alt="In SVG"/></svg>`, gofastcore.WarnPartImageOnly},
+		{"markdown", "md", "![A red kite](k.png)\n", gofastcore.WarnPartImageOnly},
+		{"a paragraph", "html", `<p>Text.</p><img alt=kite src=k.png>`, ""},
+		{"a title", "html", `<img alt=kite title="Seen in May" src=k.png>`, ""},
+		{"a title on another element", "html", `<div title="Birds"><img alt=kite src=k.png></div>`, ""},
+		{"an area's alt", "html", `<img alt=kite usemap="#m" src=k.png><map name=m><area alt="Home" href="/"></map>`, ""},
+		{"a thematic break", "html", `<hr><img alt=kite src=k.png>`, ""},
+		{"a table", "html", `<table><tr><td><img alt=kite src=k.png></td></tr></table>`, ""},
+		{"a comment", "html", `<!-- c --><img alt=kite src=k.png>`, ""},
+		{"an image input", "html", `<input type=image alt=Send src=s.png>`, ""},
+		{"nothing", "html", ``, gofastcore.WarnPartNoText},
+	} {
+		for _, mode := range modes {
+			check(c.name, mode, extractAs(t, c.format, c.in, &gofastcore.Options{Images: mode}), c.want)
+		}
+	}
+	// An EPUB chapter of a picture with alt text, and the chapters with text.
+	b := buildEPUB(t,
+		"META-INF/container.xml", container,
+		"OEBPS/content.opf", opf3,
+		"OEBPS/nav.xhtml", nav,
+		"OEBPS/text/ch1.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="../img/pic.png" alt="A picture"/></body></html>`,
+		"OEBPS/text/ch 2.xhtml", `<html><body><p>Two.</p><img src="../img/pic.png" alt="A picture"/></body></html>`,
+		"OEBPS/text/notes.xhtml", `<html><body><p>A note.</p></body></html>`,
+		"OEBPS/img/pic.png", "\x89PNG pic",
+	)
+	for _, mode := range modes {
+		doc := extractEPUB(t, b, &gofastcore.Options{Images: mode})
+		if n := len(warningsOf(doc.Parts[0], gofastcore.WarnPartImageOnly)); n != 1 {
+			t.Errorf("EPUB, image mode %d: chapter 1 has %d part.image_only: %+v", mode, n, doc.Parts[0].Warnings)
+		}
+		for _, p := range doc.Parts[1:] {
+			if len(warningsOf(p, gofastcore.WarnPartImageOnly)) != 0 {
+				t.Errorf("EPUB, image mode %d: part %d (%s) has part.image_only", mode, p.Number, p.Kind)
+			}
+		}
+	}
+	// An MHTML file that holds a picture and no page.
+	src := "From: <Saved by Blink>\r\nContent-Type: multipart/related; boundary=B\r\n\r\n--B\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString(pngPixel) + "\r\n--B--\r\n"
+	for _, mode := range modes {
+		doc := extractMHT(t, src, &gofastcore.Options{Images: mode})
+		images := 0
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Kind == gofastcore.KindImage {
+				images++
+			}
+		}
+		if want := map[bool]int{true: 0, false: 1}[mode == gofastcore.ImagesNone]; images != want || len(doc.Parts[0].Blocks) != want {
+			t.Errorf("MHTML, image mode %d: %d image blocks of %d blocks, want %d", mode, images, len(doc.Parts[0].Blocks), want)
+		}
+		check("MHTML", mode, doc, gofastcore.WarnPartImageOnly)
 	}
 }
 

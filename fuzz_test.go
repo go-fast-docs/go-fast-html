@@ -29,6 +29,7 @@ func FuzzExtract(f *testing.F) {
 		"\xFF\xFE<\x00p\x00>\x00x\x00",
 		`<p>a<img alt="k" title=t src=k.png>b<a href=x><img alt=" " src=l.png></a></p><table><td><img alt=c></table><svg><image alt=s href=h.png /></svg>`,
 		`<p style="visibility:hidden">a<img alt=k src=k.png><img hidden alt=h><span style="opacity:0"><img alt=o></span></p><template><img alt=t></template>`,
+		`<div hidden title=t><p aria-label=l>a<span style="opacity:0" title=u>b</span><input placeholder=p></p><map><area alt=m href=x></map></div>`,
 		"x ![a *b*](k.png \"t\") y\n\n| a |\n|---|\n| ![c](d) |\n",
 		"<select><option>a<option>b</select><input type=hidden value=v>",
 		"<svg><p>x</svg><math><mi>y</mi></math><table>z<tr><td>w</table>",
