@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // How JSON and YAML are cut by their structure. go-fast is not a text
@@ -234,7 +235,10 @@ type dSplitter struct {
 	firstUnsplit int
 	lastEnd      int // the end of the last block made
 	spent        bool
-	controls     int
+	// cuts names the table the text budget ended in, when it keeps rows
+	// (table).
+	cuts     warn.TableCuts
+	controls int
 	// doc is the number of the YAML document being read, in a file of
 	// several; empty otherwise.
 	doc string
@@ -1166,6 +1170,11 @@ func (s *dSplitter) table(p *dFrame) {
 		end = u.end
 	}
 	s.rowPaths(p, r.rows[:len(t.Rows)-1], t.RowLocs[1:])
+	if s.spent && len(t.Rows) > 1 {
+		// The budget ended at a row of the table: it has the rows
+		// before it, the header row counted with them.
+		s.cuts.Cut(len(t.Rows))
+	}
 	if len(t.Rows) > 1 {
 		off := s.m.Source(start)
 		// The table's paths are those of its first and last rows.

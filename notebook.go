@@ -767,6 +767,11 @@ func (r *nbReader) representation(bundle map[string]json.RawMessage, output stri
 func (r *nbReader) merge(w walked) {
 	a, s := r.agg, w.res
 	a.Blocks = append(a.Blocks, s.Blocks...)
+	if s.Cut && !a.Cut {
+		// The reading ends with the fragment the text budget cut: the
+		// table it ended in, if any, is that fragment's.
+		a.Tables = s.Tables
+	}
 	a.Cut = a.Cut || s.Cut
 	a.Active.Add(&s.Active)
 	a.MathML += s.MathML

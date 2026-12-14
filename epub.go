@@ -382,7 +382,7 @@ func xmlRepairs(doc *gofastcore.Document, reps ...epub.XMLRepair) {
 func nameLeftOut(part *gofastcore.Part, textWarned bool) {
 	if textWarned {
 		for i := len(part.Warnings) - 1; i >= 0; i-- {
-			if w := &part.Warnings[i]; w.Code == gofastcore.WarnLimitExceeded && w.Message == textCutMessage(part.Kind) {
+			if w := &part.Warnings[i]; w.Code == gofastcore.WarnLimitExceeded && isTextCut(w.Message, part.Kind) {
 				w.Message += "; the chapter's name was left out too"
 				return
 			}

@@ -22,6 +22,7 @@ import (
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/xmldecl"
 )
 
@@ -949,7 +950,7 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 	}
 	if res.Cut {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			textCutMessage(part.Kind)+w.left)
+			textCutMessage(part.Kind, res.Tables)+w.left)
 	}
 	t.active.Add(&res.Active)
 	t.external.Add(&res.External)
@@ -1058,9 +1059,19 @@ func labelList(l blocks.Labels, quoted bool) string {
 }
 
 // textCutMessage is the message of the warning that the text budget cut
-// a part of kind k off, worded as every go-fast library words it.
-func textCutMessage(k gofastcore.PartKind) string {
-	return gofastcore.TextLimitMessage("the " + k.String() + " is cut off there")
+// a part of kind k off, worded as every go-fast library words it. A
+// table the budget ended in, which keeps the rows read whole before
+// that, is named first with its last row (cuts), in the words of
+// go-fast-ooxml, go-fast-msbin and go-fast-xml: "the table is cut off
+// after its row 21; the body is cut off there".
+func textCutMessage(k gofastcore.PartKind, cuts warn.TableCuts) string {
+	return gofastcore.TextLimitMessage(cuts.Message("the " + k.String() + " is cut off there"))
+}
+
+// isTextCut reports whether msg is textCutMessage's for a part of kind
+// k, with a table named or none.
+func isTextCut(msg string, k gofastcore.PartKind) bool {
+	return strings.HasPrefix(msg, gofastcore.TextLimitMessage("")) && strings.HasSuffix(msg, "the "+k.String()+" is cut off there")
 }
 
 // count says n of a thing: "1 image", "2 images".
