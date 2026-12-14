@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // Bounds of comma- and tab-separated input. Each protects against one
@@ -57,7 +58,7 @@ func (e *Extractor) csv(ctx context.Context, doc *gofastcore.Document, src []byt
 	text *gofastcore.TextBudget, decode *gofastcore.DecodeBudget) (*gofastcore.Document, error) {
 	part := gofastcore.Part{Kind: gofastcore.PartSheet, Number: 1, Name: csvPartName(opts.Name)}
 	t := &tally{}
-	enc := charset.SniffText(src, e.Charset)
+	enc := sniffText(src, e.Charset)
 	if err := t.sniffed(&enc, false); err != nil {
 		return nil, err
 	}
@@ -120,7 +121,7 @@ func (e *Extractor) csv(ctx context.Context, doc *gofastcore.Document, src []byt
 	}
 	if res.budget {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			textCutMessage(part.Kind)+" ("+count(res.rowsLeft, "row", "rows")+" not read)")
+			textCutMessage(part.Kind, res.cuts)+" ("+count(res.rowsLeft, "row", "rows")+" not read)")
 	}
 	if len(part.Blocks) == 0 && !cut && !res.budget {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "no text")
@@ -219,6 +220,9 @@ type csvResult struct {
 	bytesCut  int64 // what those fields lost
 	budget    bool  // the text budget cut the sheet off
 	rowsLeft  int   // rows not read for it
+	// cuts names the table when the budget ended in it and it keeps
+	// rows: those read whole before the row that did not fit.
+	cuts warn.TableCuts
 }
 
 // readCSV reads the rows of text into one table block of part, however
@@ -288,6 +292,9 @@ func readCSV(ctx context.Context, text []byte, source func(int) int64, delim run
 		}
 		if !budget.Take(gofastcore.CellCost*width + len(clean)) {
 			res.budget, res.rowsLeft = true, rows-i
+			if len(table.Rows) > 0 {
+				res.cuts.Cut(len(table.Rows))
+			}
 			break
 		}
 		// Only a row that is output is counted.

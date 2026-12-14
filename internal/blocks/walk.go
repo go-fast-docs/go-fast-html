@@ -18,6 +18,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // Config says what to produce.
@@ -60,10 +61,14 @@ type Config struct {
 
 // Result is what a walk produced.
 type Result struct {
-	Blocks   []gofastcore.Block
-	Meta     gofastcore.Metadata
-	Title    bool // a <title> was found
-	Cut      bool // the text budget ran out; the blocks stop there
+	Blocks []gofastcore.Block
+	Meta   gofastcore.Metadata
+	Title  bool // a <title> was found
+	Cut    bool // the text budget ran out; the blocks stop there
+	// Tables names the table the text budget ended in, when it ended in
+	// one that keeps rows: the rows read whole before the row it ended
+	// in (warn.TableCuts).
+	Tables   warn.TableCuts
 	Active   Acts // active content, by kind
 	External Refs // resources the page loads from elsewhere, by kind
 	// Inline counts the resources the page gives in a data: address and
@@ -160,11 +165,13 @@ type Result struct {
 	DataInvalid int
 	// What deciding the encoding of the text of data: addresses found: a
 	// charset parameter that names an encoding not decoded here, ignored;
-	// a <meta> declaration in an HTML document that names one, which was
-	// read as windows-1252; no declaration and bytes not UTF-8, read as
-	// the encoding recognised from them (its name; "(not determined)"
+	// a <meta> declaration in an HTML document that names one, which
+	// decides nothing: the document was read as UTF-8 when its text is
+	// valid UTF-8 (DataCharsetUTF8), else as windows-1252
+	// (DataCharsetUnsupported); no declaration and bytes not UTF-8, read
+	// as the encoding recognised from them (its name; "(not determined)"
 	// after windows-1252 where none is certain).
-	DataCharsetIgnored, DataCharsetUnsupported, DataEncodingGuessed Labels
+	DataCharsetIgnored, DataCharsetUnsupported, DataCharsetUTF8, DataEncodingGuessed Labels
 }
 
 // MaxMeta bounds the length of one metadata value.

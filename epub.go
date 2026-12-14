@@ -354,7 +354,7 @@ func xmlRepairs(doc *gofastcore.Document, reps ...epub.XMLRepair) {
 		name := clean.Label(r.Member)
 		var said []string
 		if r.Unsupported != "" {
-			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as UTF-8", blocksLabel(r.Unsupported)))
+			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as %s", blocksLabel(r.Unsupported), encodingName(r.Enc)))
 		}
 		switch {
 		case r.Invalid > 0 && r.Disallowed > 0:
@@ -382,7 +382,7 @@ func xmlRepairs(doc *gofastcore.Document, reps ...epub.XMLRepair) {
 func nameLeftOut(part *gofastcore.Part, textWarned bool) {
 	if textWarned {
 		for i := len(part.Warnings) - 1; i >= 0; i-- {
-			if w := &part.Warnings[i]; w.Code == gofastcore.WarnLimitExceeded && w.Message == textCutMessage(part.Kind) {
+			if w := &part.Warnings[i]; w.Code == gofastcore.WarnLimitExceeded && isTextCut(w.Message, part.Kind) {
 				w.Message += "; the chapter's name was left out too"
 				return
 			}

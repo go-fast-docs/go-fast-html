@@ -11,6 +11,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-html/internal/jsonscan"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/yaml"
 )
 
@@ -31,7 +32,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	text *gofastcore.TextBudget, decode *gofastcore.DecodeBudget) (*gofastcore.Document, error) {
 	part := gofastcore.Part{Kind: gofastcore.PartBody, Number: 1}
 	t := &tally{}
-	enc := charset.SniffText(src, e.Charset)
+	enc := sniffText(src, e.Charset)
 	if format == "json" && enc.Unknown {
 		// JSON is UTF-8 (RFC 8259, 8.1): text whose encoding is not
 		// certain is read as UTF-8, its invalid bytes U+FFFD.
@@ -106,7 +107,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	if s != nil {
 		if s.spent {
 			part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-				textCutMessage(part.Kind)+" ("+count(dataLinesFrom(decoded, s.notRead()), "line", "lines")+" not read)")
+				textCutMessage(part.Kind, s.cuts)+" ("+count(dataLinesFrom(decoded, s.notRead()), "line", "lines")+" not read)")
 		}
 		if s.rawLines > 0 {
 			// The lines are kept as written: nothing is left out, and
@@ -215,7 +216,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	if spent {
 		text.Exhaust()
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			textCutMessage(part.Kind)+" ("+count(dataLinesFrom(decoded, emitted), "line", "lines")+" not read)")
+			textCutMessage(part.Kind, warn.TableCuts{})+" ("+count(dataLinesFrom(decoded, emitted), "line", "lines")+" not read)")
 	}
 	if controls > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(controls, "the text"))

@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/epub"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // warnings lists the warnings of a code in the document and its parts,
@@ -622,7 +623,7 @@ func TestNameLeftOut(t *testing.T) {
 		t.Errorf("without the cut warning: %+v", p.Warnings)
 	}
 	p = gofastcore.Part{Kind: gofastcore.PartChapter, Number: 1}
-	p.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(p.Kind))
+	p.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(p.Kind, warn.TableCuts{}))
 	nameLeftOut(&p, true)
 	if len(p.Warnings) != 1 || !strings.HasSuffix(p.Warnings[0].Message, "the chapter's name was left out too") {
 		t.Errorf("with the cut warning: %+v", p.Warnings)

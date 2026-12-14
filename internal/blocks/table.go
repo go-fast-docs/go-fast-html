@@ -3,6 +3,7 @@ package blocks
 import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 const (
@@ -175,15 +176,30 @@ func (w *walker) table(n *dom.Node) {
 	}
 	w.hardFlush()
 
-	// Place the cells on the grid.
+	if w.stop {
+		return
+	}
+
+	// Place the cells on the grid. The table is a block, and each cell
+	// of its grid takes room, filled or not: the room is taken row by
+	// row as the rows are read (warn.RowFit; a table read whole has
+	// taken BlockCost and CellCost for each cell of its grid), and the
+	// cells' text as it is read. Where the text budget has no room for
+	// a row, or for the text of one of its cells, that row is left out,
+	// whole, the table is given with the rows before it, and the walk
+	// ends there.
+	fit := warn.RowFit{Budget: w.cfg.Budget}
 	var cells []placed
 	var busy []int // per column, the row up to which it is covered
+	// kept is the rows the table has and width their columns; unfit
+	// counts the rows read before any cell made a column, whose room is
+	// taken with the first row that has one (a table with no cell is no
+	// block and takes nothing).
+	kept, width, unfit, cut := len(rows), 0, 0, false
 	for r, row := range rows {
 		c := 0
+		nCells := len(cells)
 		for j, td := range row.cells {
-			if w.stop {
-				return
-			}
 			for c < len(busy) && busy[c] > r {
 				c++
 			}
@@ -192,11 +208,13 @@ func (w *walker) table(n *dom.Node) {
 			if rs == 0 || rs > len(rows)-r {
 				rs = len(rows) - r
 			}
-			// A grid wider than the budget can hold one row of is cut
-			// here, before the columns are made (spans make it cheap).
-			if int64(c+cs)*gofastcore.CellCost > w.cfg.Budget.Left()-gofastcore.BlockCost {
-				w.res.Cut, w.stop = true, true
-				return
+			// A grid wider than the budget can hold with this row is
+			// cut here, before the columns are made (spans make it
+			// cheap): what RowFit.Add would find at the end of the row.
+			if need := gofastcore.BlockCost + gofastcore.CellCost*int64(r+1)*int64(max(c+cs, len(busy))) - fit.Taken; need > w.cfg.Budget.Left() {
+				w.cfg.Budget.Exhaust()
+				cut = true
+				break
 			}
 			for len(busy) < c+cs {
 				busy = append(busy, 0)
@@ -205,17 +223,44 @@ func (w *walker) table(n *dom.Node) {
 				busy[k] = r + rs
 			}
 			text, hidden, href := w.cellText(td, row.beside[j])
-			if !w.cfg.Budget.Take(len(text) + len(href)) {
-				w.res.Cut, w.stop = true, true
-				return
+			if w.stop && !w.cfg.Budget.Spent() {
+				return // the walk was stopped (the context), not cut
+			}
+			// The budget ended in the cell (a script in it, kept in
+			// the stored part), or with its text.
+			if w.stop || !w.cfg.Budget.Take(len(text)+len(href)) {
+				cut = true
+				break
 			}
 			cells = append(cells, placed{r, c, rs, cs, text, hidden, href})
 			c += cs
 		}
+		if !cut {
+			if len(busy) == 0 {
+				unfit++
+				continue
+			}
+			for ; unfit > 0 && !cut; unfit-- {
+				cut = !fit.Add(0, 0)
+			}
+			cut = cut || !fit.Add(len(busy), len(row.cells))
+		}
+		if cut {
+			kept, cells = r, cells[:nCells]
+			break
+		}
+		width = len(busy)
 	}
-	width := len(busy)
+	if cut {
+		w.res.Cut, w.stop = true, true
+		if kept > 0 && width > 0 {
+			w.res.Tables.Cut(kept)
+			w.emitTable(n, rows[:kept], cells, width, true)
+		}
+		return
+	}
 	if width > 0 {
-		w.emitTable(n, rows, cells, width)
+		w.emitTable(n, rows, cells, width, false)
 	}
 	for _, o := range other {
 		w.node(o)
@@ -256,22 +301,13 @@ func (w *walker) cellText(td *dom.Node, beside []*dom.Node) (string, gofastcore.
 	return text, hidden, href
 }
 
-func (w *walker) emitTable(n *dom.Node, rows []tableRow, cells []placed, width int) {
-	height := len(rows)
-	// Rows of the grid that fit in the budget, at CellCost a cell.
-	left := w.cfg.Budget.Left() - gofastcore.BlockCost
-	fit := height
-	if per := int64(gofastcore.CellCost * width); left < per*int64(height) {
-		fit = int(max(left/per, 0))
-	}
-	if fit == 0 {
-		w.res.Cut, w.stop = true, true
-		return
-	}
-	w.cfg.Budget.Take(gofastcore.BlockCost + gofastcore.CellCost*width*fit)
-	if fit < height {
-		w.res.Cut, w.stop = true, true
-	}
+// emitTable makes the block of table n from rows and the cells placed
+// on them, width columns wide. cut says that the text budget ended in
+// the table and rows are those before the row it ended in: the block's
+// location is then the element as far as the last of them, the bytes
+// that were read into it.
+func (w *walker) emitTable(n *dom.Node, rows []tableRow, cells []placed, width int, cut bool) {
+	fit := len(rows)
 	grid := make([][]string, fit)
 	for i := range grid {
 		grid[i] = make([]string, width)
@@ -282,13 +318,7 @@ func (w *walker) emitTable(n *dom.Node, rows []tableRow, cells []placed, width i
 	locs := make([]gofastcore.Location, fit)
 	for i := range locs {
 		if tr := rows[i].tr; tr != nil {
-			end := tr.End
-			if c := rows[i].cells; len(c) > 0 && tr.Start == c[0].Start {
-				// A row the parser implied: no tag of its own, and its
-				// end is the table's; it is its cells.
-				end = c[len(c)-1].End
-			}
-			l := w.loc(tr.Start, end, w.anchorOf(tr))
+			l := w.loc(tr.Start, rowEnd(rows[i]), w.anchorOf(tr))
 			if l.Length == 0 {
 				l.Offset = 0 // no bytes of its own (a row of a srcdoc frame)
 			}
@@ -330,8 +360,31 @@ func (w *walker) emitTable(n *dom.Node, rows []tableRow, cells []placed, width i
 			t.Display = append(t.Display, gofastcore.DisplayCells{Row: p.row, Col: p.col, RowSpan: rs, ColSpan: p.cs, Display: part})
 		}
 	}
+	end := n.End
+	if cut {
+		if e := rowEnd(rows[fit-1]); e > n.Start {
+			end = e
+		}
+	}
 	w.res.Blocks = append(w.res.Blocks, gofastcore.Block{Kind: gofastcore.KindTable, Table: t, Display: any,
-		Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
+		Loc: w.loc(n.Start, end, w.anchorOf(n))})
+}
+
+// rowEnd is where the row r ends in the page: the end of its tr
+// element, or of its last cell for a row the parser implied (no tag of
+// its own, and its end is the table's; it is its cells) and for cells
+// that stand in no row. It is 0 for a row with neither.
+func rowEnd(r tableRow) int {
+	c := r.cells
+	switch {
+	case r.tr == nil && len(c) > 0:
+		return c[len(c)-1].End
+	case r.tr == nil:
+		return 0
+	case len(c) > 0 && r.tr.Start == c[0].Start:
+		return c[len(c)-1].End
+	}
+	return r.tr.End
 }
 
 // headerRow reports a row of a thead, or one whose cells are all th.

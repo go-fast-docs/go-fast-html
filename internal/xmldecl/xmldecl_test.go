@@ -1,6 +1,7 @@
 package xmldecl
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
@@ -52,5 +53,63 @@ func TestDecode(t *testing.T) {
 	}
 	if got := Decode([]byte("<a>\x01</a>"), false); string(got.B) != "<a>\x01</a>" || got.Disallowed != 0 {
 		t.Errorf("not xml: %+v", got)
+	}
+}
+
+// A label that is no encoding decoded here decides nothing: text that
+// is valid UTF-8 is read as UTF-8, any other as windows-1252; a
+// character cut in two at the end of text cut at a limit does not count
+// against it.
+func TestUndecoded(t *testing.T) {
+	r := Declared("x-nope", "")
+	if !r.Unsupported || r.Enc != charset.Windows1252 || r.Declared != "x-nope" {
+		t.Fatalf("declared: %+v", r)
+	}
+	for _, c := range []struct {
+		src  string
+		cut  bool
+		want charset.Encoding
+	}{
+		{"caf\xc3\xa9", false, charset.UTF8},
+		{"cafe", false, charset.UTF8},
+		{"caf\xe9", false, charset.Windows1252},
+		{"caf\xc3", false, charset.Windows1252},
+		{"caf\xc3", true, charset.UTF8},
+		{"caf\xe2\x82", true, charset.UTF8},
+		{"caf\xe9 x", true, charset.Windows1252},
+		{"", true, charset.UTF8},
+	} {
+		got := Undecoded([]byte(c.src), r, c.cut)
+		if got.Enc != c.want || !got.Unsupported || got.Declared != "x-nope" {
+			t.Errorf("%q, cut %v: %+v", c.src, c.cut, got)
+		}
+	}
+	known := Declared("windows-1251", "")
+	if got := Undecoded([]byte("cafe"), known, false); got != known {
+		t.Errorf("a label that is decoded: %+v", got)
+	}
+}
+
+// The label of a declaration that a byte order mark kept from being
+// looked at.
+func TestUndecodedLabel(t *testing.T) {
+	for _, c := range []struct {
+		text  string
+		xhtml bool
+		want  string
+	}{
+		{`<meta charset="X-Nope"><p>x</p>`, false, "x-nope"},
+		{`<meta charset="utf-8"><p>x</p>`, false, ""},
+		{`<p>x</p>`, false, ""},
+		{`<?xml version="1.0" encoding="X-Nope"?><html/>`, true, "x-nope"},
+		{`<?xml version="1.0" encoding="X-Nope"?><html/>`, false, ""},
+		{`<?xml version="1.0" encoding="utf-8"?><html><meta charset="x-nope"/></html>`, true, ""},
+		{`<?xml version="1.0"?><html><meta charset="x-nope"/></html>`, true, "x-nope"},
+		{strings.Repeat(" ", 1100) + `<meta charset="x-nope">`, false, ""},
+		{strings.Repeat("é", 511) + "x" + "é" + `<meta charset="x-nope">`, false, ""},
+	} {
+		if got := UndecodedLabel([]byte(c.text), c.xhtml); got != c.want {
+			t.Errorf("%.60q, xhtml %v: %q, want %q", c.text, c.xhtml, got, c.want)
+		}
 	}
 }
