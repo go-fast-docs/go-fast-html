@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ func FuzzExtract(f *testing.F) {
 		"<pre>\n code\xEF\xAC\x81</pre><script>x<!--<script></script>-->y</script>",
 		"<meta charset=windows-1252><p>caf\xE9<!-- c --><img alt=a src=data:,x>",
 		"\xFF\xFE<\x00p\x00>\x00x\x00",
+		"<table><caption>c</caption><thead><tr><th>h<th>i</thead><tr><td rowspan=9>" + strings.Repeat("w", 900) + "<td>b<tr><td>" + strings.Repeat("x ", 700) + "<script>s</script><tr><td><table><tr><td>n</table><tr></table><p>after",
+		"\xEF\xBB\xBF<meta charset=utf-8-w/o-bom><p>caf\xC3\xA9</p><iframe src=\"data:text/html,<meta charset=x-nope>caf%C3%A9\"></iframe>",
+		"<meta charset=x-nope><p>caf\xC3\xA9 caf\xE9</p>",
 		`<p>a<img alt="k" title=t src=k.png>b<a href=x><img alt=" " src=l.png></a></p><table><td><img alt=c></table><svg><image alt=s href=h.png /></svg>`,
 		`<p style="visibility:hidden">a<img alt=k src=k.png><img hidden alt=h><span style="opacity:0"><img alt=o></span></p><template><img alt=t></template>`,
 		`<div hidden title=t><p aria-label=l>a<span style="opacity:0" title=u>b</span><input placeholder=p></p><map><area alt=m href=x></map></div>`,
