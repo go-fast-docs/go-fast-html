@@ -10,6 +10,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
+	"github.com/go-fast-docs/go-fast-html/internal/xmldecl"
 )
 
 // dataAddr is a data: address taken apart (RFC 2397): the essence of its
@@ -183,7 +184,13 @@ func (w *walker) dataText(d dataAddr, html bool) (text []byte, cut bool) {
 		w.res.DataCharsetIgnored.add(enc.Transport)
 	}
 	if enc.Unsupported {
-		w.res.DataCharsetUnsupported.add(enc.Declared)
+		// As for a page: the label decides nothing, and text that is
+		// valid UTF-8 is read as UTF-8.
+		if enc = xmldecl.Undecoded(data, enc, cut); enc.Enc == charset.UTF8 {
+			w.res.DataCharsetUTF8.add(enc.Declared)
+		} else {
+			w.res.DataCharsetUnsupported.add(enc.Declared)
+		}
 	}
 	if enc.Guessed || enc.Unknown {
 		label := enc.Enc.String()

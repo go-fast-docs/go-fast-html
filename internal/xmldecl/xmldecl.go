@@ -76,8 +76,9 @@ func space(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 // names label, transport being the label of the caller that was not
 // decoded and ignored (charset.Result.Transport): the encoding it names,
 // with From charset.FromMeta and the label as Declared, lowercased. A
-// label that names no encoding decoded here is Unsupported and read as
-// windows-1252, as a <meta> declaration's is; UTF-16 named in a
+// label that names no encoding decoded here is Unsupported, with
+// windows-1252 as Enc, as a <meta> declaration's is, for Undecoded to
+// decide by the text; UTF-16 named in a
 // declaration that reads as ASCII is a mislabel, read as UTF-8 as the
 // HTML standard reads such a <meta>.
 func Declared(label, transport string) charset.Result {
@@ -94,6 +95,71 @@ func Declared(label, transport string) charset.Result {
 	return r
 }
 
+// Undecoded decides the encoding of src, whose declaration names a label
+// that is no encoding decoded here (r.Unsupported): such a label decides
+// nothing, as in go-fast-xml. Text that is valid UTF-8 is read as UTF-8;
+// any other is read as windows-1252, as r has it. The label stays in
+// r.Declared and r.Unsupported stays set, for the caller to report with
+// the encoding read. An r that is not Unsupported is returned as it is.
+// cut says that src is the start of a text cut off at a limit: a
+// character cut in two at its end does not count against it.
+func Undecoded(src []byte, r charset.Result, cut bool) charset.Result {
+	if !r.Unsupported {
+		return r
+	}
+	if cut {
+		for n := len(src) - 1; n >= 0 && n >= len(src)-utf8.UTFMax; n-- {
+			if utf8.RuneStart(src[n]) {
+				if !utf8.FullRune(src[n:]) {
+					src = src[:n]
+				}
+				break
+			}
+		}
+	}
+	if utf8.Valid(src) {
+		r.Enc = charset.UTF8
+	}
+	return r
+}
+
+// UndecodedXML returns the label the XML declaration of the document
+// whose text, decoded, is text names, when it is no encoding decoded
+// here, lowercased; else "". It is for a document whose byte order mark
+// or first bytes decided its encoding, so that its declaration was not
+// looked at.
+func UndecodedXML(text []byte) string {
+	if label, ok := Encoding(text); ok {
+		if d := Declared(label, ""); d.Unsupported {
+			return d.Declared
+		}
+	}
+	return ""
+}
+
+// UndecodedLabel is UndecodedXML for a page: the label of its XML
+// declaration when it is XHTML and has one that names an encoding, else
+// of the <meta> declaration the HTML standard's prescan finds in the
+// first 1024 bytes, as the page is read with no byte order mark.
+func UndecodedLabel(text []byte, xhtml bool) string {
+	if xhtml {
+		if _, ok := Encoding(text); ok {
+			return UndecodedXML(text)
+		}
+	}
+	if len(text) > 1024 {
+		n := 1024
+		for n > 0 && !utf8.RuneStart(text[n]) {
+			n-- // no character cut in two
+		}
+		text = text[:n]
+	}
+	if r := charset.SniffHTML(text, ""); r.Unsupported {
+		return r.Declared
+	}
+	return ""
+}
+
 // Text is an XML document decoded to UTF-8.
 type Text struct {
 	// B is the text. It holds no byte order mark.
@@ -106,7 +172,8 @@ type Text struct {
 	// asked to), each read as U+FFFD.
 	Invalid, Disallowed int
 	// Unsupported is the label of a declared encoding not decoded here,
-	// lowercased; the document was then read as UTF-8.
+	// lowercased: the document was read as its byte order mark or first
+	// bytes say, else as UTF-8 (Enc).
 	Unsupported string
 }
 
@@ -125,6 +192,12 @@ func Decode(b []byte, xml bool) Text {
 	}
 	out, _, invalid, _ := charset.Decode(b, r, math.MaxInt64)
 	t.B, t.Invalid = out, invalid
+	if r.From != charset.FromMeta {
+		// A byte order mark or the first bytes decided: the declaration
+		// was not looked at, and a label in it that is no encoding
+		// decoded here is reported all the same.
+		t.Unsupported = UndecodedXML(out)
+	}
 	if xml {
 		t.B, t.Disallowed = allowed(out)
 	}

@@ -165,11 +165,13 @@ type Result struct {
 	DataInvalid int
 	// What deciding the encoding of the text of data: addresses found: a
 	// charset parameter that names an encoding not decoded here, ignored;
-	// a <meta> declaration in an HTML document that names one, which was
-	// read as windows-1252; no declaration and bytes not UTF-8, read as
-	// the encoding recognised from them (its name; "(not determined)"
+	// a <meta> declaration in an HTML document that names one, which
+	// decides nothing: the document was read as UTF-8 when its text is
+	// valid UTF-8 (DataCharsetUTF8), else as windows-1252
+	// (DataCharsetUnsupported); no declaration and bytes not UTF-8, read
+	// as the encoding recognised from them (its name; "(not determined)"
 	// after windows-1252 where none is certain).
-	DataCharsetIgnored, DataCharsetUnsupported, DataEncodingGuessed Labels
+	DataCharsetIgnored, DataCharsetUnsupported, DataCharsetUTF8, DataEncodingGuessed Labels
 }
 
 // MaxMeta bounds the length of one metadata value.

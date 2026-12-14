@@ -107,10 +107,12 @@ var ErrEncodingUnknown = fmt.Errorf("%w: the encoding of the text could not be d
 // function sets. The EPUB codes are in epub.go.
 const (
 	// WarnCharsetUnsupported: the document declares a character encoding
-	// this library does not decode, and was read as windows-1252, so
-	// letters outside ASCII may be wrong; or Extractor.Charset names one,
-	// and it was ignored. An EPUB has one such warning for all its
-	// chapters, with their number and the labels.
+	// this library does not decode, which decides nothing: it was read as
+	// UTF-8 when its text is valid UTF-8, else as windows-1252, so that
+	// letters outside ASCII may be wrong (after a byte order mark, as the
+	// mark says), and the message says which; or Extractor.Charset names
+	// one, and it was ignored. An EPUB has one such warning for all its
+	// chapters, with their number, the labels and what they were read as.
 	WarnCharsetUnsupported = "html.charset_unsupported"
 )
 
@@ -528,13 +530,60 @@ type tally struct {
 	active        blocks.Acts
 	external      blocks.Refs
 	meta          metaCuts
-	charsets      []string           // declared encodings not decoded, each once
-	charsetCount  map[string]int     // how many pages declare each
+	charsets      []undecoded        // declared encodings not decoded, each once with the encoding read
+	charsetCount  map[undecoded]int  // how many pages declare each
 	transport     string             // Extractor.Charset, when not decoded
 	controls      int                // control characters dropped from document-level text: metadata, outline
 	detected      []string           // encodings recognised from the bytes, each once
 	detectedCount map[string]int     // how many pages were read in each
 	stored        []gofastcore.Block // for the stored part
+}
+
+// undecoded is a label a page declares that names no encoding decoded
+// here, and the encoding the page was read in.
+type undecoded struct{ label, as string }
+
+// undecoded records that a page declares label, which is no encoding
+// decoded here, and was read in enc.
+func (t *tally) undecoded(label string, enc charset.Encoding) {
+	u := undecoded{blocksLabel(label), encodingName(enc)}
+	if t.charsetCount[u] == 0 {
+		if t.charsetCount == nil {
+			t.charsetCount = map[undecoded]int{}
+		}
+		t.charsets = append(t.charsets, u)
+	}
+	t.charsetCount[u]++
+}
+
+// encodingName names an encoding in a message that says what a document
+// was read as, as go-fast-xml names it: UTF-8, else the encoding's label
+// (windows-1252, utf-16le).
+func encodingName(enc charset.Encoding) string {
+	if enc == charset.UTF8 {
+		return "UTF-8"
+	}
+	return enc.String()
+}
+
+// sniffText is charset.SniffText, which lets a byte order mark decide
+// before it looks at label: a label that names no encoding decoded here
+// is then reported as ignored all the same (Result.Transport).
+func sniffText(b []byte, label string) charset.Result {
+	return ignoredLabel(charset.SniffText(b, label), label)
+}
+
+// sniffHTML is charset.SniffHTML, as sniffText is charset.SniffText.
+func sniffHTML(b []byte, label string) charset.Result {
+	return ignoredLabel(charset.SniffHTML(b, label), label)
+}
+
+func ignoredLabel(r charset.Result, label string) charset.Result {
+	if r.From == charset.FromBOM && label != "" {
+		// What sniffing with no byte order mark says of the label.
+		r.Transport = charset.SniffText(nil, label).Transport
+	}
+	return r
 }
 
 // sniffed records what the encoding sniffing of a page found, and
@@ -588,24 +637,40 @@ func (t *tally) finish(doc *gofastcore.Document) {
 			fmt.Sprintf("the encoding %q was given with the input and is not decoded; it was ignored", t.transport))
 	}
 	if len(t.charsets) == 1 && t.charsetCount[t.charsets[0]] == 1 {
+		// As go-fast-xml words it for the encoding its document declares.
 		doc.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
-			fmt.Sprintf("the document declares the encoding %q, which is not decoded; it was read as windows-1252", t.charsets[0]))
+			fmt.Sprintf("the document declares the encoding %q, which is not decoded; it was read as %s", t.charsets[0].label, t.charsets[0].as))
 	} else if len(t.charsets) > 0 {
 		// One warning for the document, however many chapters declare
-		// encodings: each label once, with the number of chapters.
-		pages := 0
+		// encodings: each label once with the encoding its chapters were
+		// read as, and the number of chapters. When all were read as the
+		// same encoding it is said once, at the end.
+		pages, same := 0, true
+		for _, c := range t.charsets {
+			pages += t.charsetCount[c]
+			same = same && c.as == t.charsets[0].as
+		}
 		var list []string
 		for i, c := range t.charsets {
-			pages += t.charsetCount[c]
-			if i < 8 {
-				list = append(list, fmt.Sprintf("%q in %d", c, t.charsetCount[c]))
+			if i == 8 {
+				break
+			}
+			if same {
+				list = append(list, fmt.Sprintf("%q in %d", c.label, t.charsetCount[c]))
+			} else {
+				list = append(list, fmt.Sprintf("%q in %d, read as %s", c.label, t.charsetCount[c], c.as))
 			}
 		}
 		if n := len(t.charsets) - len(list); n > 0 {
 			list = append(list, fmt.Sprintf("and %d more", n))
 		}
-		doc.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
-			fmt.Sprintf("%d chapters declare an encoding that is not decoded (%s); they were read as windows-1252", pages, strings.Join(list, ", ")))
+		if same {
+			doc.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
+				fmt.Sprintf("%d chapters declare an encoding that is not decoded (%s); they were read as %s", pages, strings.Join(list, ", "), t.charsets[0].as))
+		} else {
+			doc.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
+				fmt.Sprintf("%d chapters declare an encoding that is not decoded (%s)", pages, strings.Join(list, "; ")))
+		}
 	}
 	if msg := gofastcore.ActiveContentMessage(t.active.Items()); msg != "" {
 		doc.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputActiveContent, msg)
@@ -699,9 +764,9 @@ type pageConfig struct {
 // walk, nil for plain text.
 func (e *Extractor) page(ctx context.Context, src []byte, format string, pc pageConfig, part *gofastcore.Part, t *tally) (*blocks.Result, error) {
 	text, decode := pc.text, pc.decode
-	enc := charset.SniffText(src, pc.charset)
+	enc := sniffText(src, pc.charset)
 	if format == "html" {
-		enc = charset.SniffHTML(src, pc.charset)
+		enc = sniffHTML(src, pc.charset)
 		if pc.xhtml && enc.From != charset.FromBOM && enc.From != charset.FromTransport {
 			// XHTML is XML: after a byte order mark and the caller's
 			// label, its XML declaration names its encoding, before a
@@ -715,16 +780,21 @@ func (e *Extractor) page(ctx context.Context, src []byte, format string, pc page
 		return nil, err
 	}
 	if enc.Unsupported {
-		label := blocksLabel(enc.Declared)
-		if t.charsetCount[label] == 0 {
-			if t.charsetCount == nil {
-				t.charsetCount = map[string]int{}
-			}
-			t.charsets = append(t.charsets, label)
-		}
-		t.charsetCount[label]++
+		// A label that names no encoding decoded here decides nothing:
+		// text that is valid UTF-8 is read as UTF-8, any other as
+		// windows-1252, and the warning says which.
+		enc = xmldecl.Undecoded(src, enc, false)
+		t.undecoded(enc.Declared, enc.Enc)
 	}
 	decoded, m, invalid, cut := charset.Decode(src, enc, max(decode.Left(), 0))
+	if format == "html" && enc.From == charset.FromBOM {
+		// The byte order mark decided, and the declaration was not looked
+		// at: a label in it that is no encoding decoded here is reported
+		// all the same, with the encoding the mark gave.
+		if label := xmldecl.UndecodedLabel(decoded, pc.xhtml); label != "" {
+			t.undecoded(label, enc.Enc)
+		}
+	}
 	decoded, free := protect(decoded)
 	defer free()
 	decode.Take(int64(len(decoded)))
@@ -930,10 +1000,15 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 			count(l.N, "data: address names in its charset parameter an encoding", "data: addresses name in their charset parameter an encoding")+
 				" that is not decoded ("+quotedLabels(l)+"); it was ignored")
 	}
-	if l := res.DataCharsetUnsupported; l.N > 0 {
-		part.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
-			count(l.N, "HTML document in a data: address declares an encoding", "HTML documents in data: addresses declare an encoding")+
-				" that is not decoded ("+quotedLabels(l)+"); "+map[bool]string{true: "it was", false: "they were"}[l.N == 1]+" read as windows-1252")
+	for _, d := range []struct {
+		l  blocks.Labels
+		as string
+	}{{res.DataCharsetUTF8, "UTF-8"}, {res.DataCharsetUnsupported, "windows-1252"}} {
+		if l := d.l; l.N > 0 {
+			part.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
+				count(l.N, "HTML document in a data: address declares an encoding", "HTML documents in data: addresses declare an encoding")+
+					" that is not decoded ("+quotedLabels(l)+"); "+map[bool]string{true: "it was", false: "they were"}[l.N == 1]+" read as "+d.as)
+		}
 	}
 	if l := res.DataEncodingGuessed; l.N > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextEncodingDetected,

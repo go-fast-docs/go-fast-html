@@ -32,7 +32,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	text *gofastcore.TextBudget, decode *gofastcore.DecodeBudget) (*gofastcore.Document, error) {
 	part := gofastcore.Part{Kind: gofastcore.PartBody, Number: 1}
 	t := &tally{}
-	enc := charset.SniffText(src, e.Charset)
+	enc := sniffText(src, e.Charset)
 	if format == "json" && enc.Unknown {
 		// JSON is UTF-8 (RFC 8259, 8.1): text whose encoding is not
 		// certain is read as UTF-8, its invalid bytes U+FFFD.

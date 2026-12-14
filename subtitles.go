@@ -76,7 +76,7 @@ func (e *Extractor) subtitles(ctx context.Context, doc *gofastcore.Document, src
 		decoded, source, invalid, cut = decodeUTF32(src, be, max(decode.Left(), 0))
 		encName = map[bool]string{true: "utf-32be", false: "utf-32le"}[be]
 	} else {
-		enc := charset.SniffText(src, label)
+		enc := sniffText(src, label)
 		// Text whose encoding is not certain is refused with
 		// ErrEncodingUnknown, as plain text is: read in a guessed
 		// encoding, Arabic, Hebrew or Thai would be garbage.

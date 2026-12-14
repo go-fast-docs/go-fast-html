@@ -354,7 +354,7 @@ func xmlRepairs(doc *gofastcore.Document, reps ...epub.XMLRepair) {
 		name := clean.Label(r.Member)
 		var said []string
 		if r.Unsupported != "" {
-			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as UTF-8", blocksLabel(r.Unsupported)))
+			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as %s", blocksLabel(r.Unsupported), encodingName(r.Enc)))
 		}
 		switch {
 		case r.Invalid > 0 && r.Disallowed > 0:

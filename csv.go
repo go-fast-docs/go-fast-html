@@ -58,7 +58,7 @@ func (e *Extractor) csv(ctx context.Context, doc *gofastcore.Document, src []byt
 	text *gofastcore.TextBudget, decode *gofastcore.DecodeBudget) (*gofastcore.Document, error) {
 	part := gofastcore.Part{Kind: gofastcore.PartSheet, Number: 1, Name: csvPartName(opts.Name)}
 	t := &tally{}
-	enc := charset.SniffText(src, e.Charset)
+	enc := sniffText(src, e.Charset)
 	if err := t.sniffed(&enc, false); err != nil {
 		return nil, err
 	}
