@@ -3,6 +3,8 @@ package md
 import (
 	"strconv"
 	"strings"
+
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // starts are the block starts, tried in this order: 0 no match, 1 a
@@ -88,7 +90,7 @@ func startATX(p *parser, c *block) int {
 		s = strings.TrimRight(s[:j], " \t")
 	}
 	h.content = s
-	h.lineAt = [][2]int{{from, from + len(s)}}
+	h.addLineAt(from, from+len(s))
 	p.offset = len(p.line)
 	return 2
 }
@@ -124,7 +126,7 @@ var (
 
 func set(s string) map[string]bool {
 	m := map[string]bool{}
-	for _, f := range strings.Fields(s) {
+	for _, f := range clean.Fields(s) {
 		m[f] = true
 	}
 	return m
@@ -223,7 +225,7 @@ func startSetext(p *parser, c *block) int {
 		return 0
 	}
 	p.closeUnmatched()
-	c.content = p.takeRefdefs(c.cb.String(), newSrcMap(c.cb.String(), c.lineAt, 0))
+	c.content = p.takeRefdefs(c.cb.String(), c)
 	c.cb.Reset()
 	c.cb.WriteString(c.content)
 	if strings.Trim(c.content, " \t\n") == "" {
@@ -373,28 +375,35 @@ func tableHead(line, next string) bool {
 // it returns that table, else nil. lineAt must hold the place of each
 // line of the paragraph's content.
 func (p *parser) table(b *block) *block {
-	lines := strings.Split(strings.TrimRight(b.content, "\n"), "\n")
-	at := -1
-	for i := 1; i < len(lines); i++ {
-		if tableHead(lines[i-1], lines[i]) {
-			at = i - 1
+	s := strings.TrimRight(b.content, "\n")
+	at, from := 0, 0 // the header row's line, and where it begins in s
+	var head string
+	for ; ; at++ {
+		line, rest, ok := strings.Cut(s[from:], "\n")
+		if !ok {
+			return nil
+		}
+		next, _, _ := strings.Cut(rest, "\n")
+		if tableHead(line, next) {
+			head = line
 			break
 		}
-	}
-	if at < 0 {
-		return nil
+		from += len(line) + 1
 	}
 	if at > 0 {
-		if len(b.lineAt) != len(lines) {
+		lines := strings.Count(s, "\n") + 1
+		if len(b.lineAt) != lines {
 			return nil // where the table begins is not known
 		}
 		// The paragraph's lines are consecutive and end at endLine.
-		first := b.endLine - (len(lines) - 1 - at)
-		t := &block{kind: kPara, parent: b.parent, depth: b.depth, start: b.lineAt[at][0], end: b.end,
+		first := b.endLine - (lines - 1 - at)
+		tableAt, _ := b.line(at)
+		_, paraEnd := b.line(at - 1)
+		t := &block{kind: kPara, parent: b.parent, depth: b.depth, start: tableAt, end: b.end,
 			startLine: first, endLine: b.endLine,
-			content: strings.Join(lines[at:], "\n") + "\n", lineAt: b.lineAt[at:]}
-		b.content = strings.Join(lines[:at], "\n") + "\n"
-		b.end = b.lineAt[at-1][1]
+			content: s[from:] + "\n", lineAt: b.lineAt[at:], lineBase: b.lineBase}
+		b.content = s[:from]
+		b.end = paraEnd
 		b.endLine = first - 1
 		b.lineAt = b.lineAt[:at]
 		if par := b.parent; par != nil {
@@ -408,16 +417,12 @@ func (p *parser) table(b *block) *block {
 		p.table(t)
 		return t
 	}
-	head := cells(lines[0])
-	b.kind = kTable
-	b.rows = append(b.rows, head)
-	// A short row is not padded here: padding a narrow row to a wide
-	// header costs nothing in the source and much in memory. The table
-	// reader pads the grid within the cell budget; RenderSpec pads.
-	for _, l := range lines[2:] {
-		row := cells(l)
-		b.rows = append(b.rows, row[:min(len(row), len(head))])
-	}
+	// A short row is not padded when it is rendered: padding a narrow
+	// row to a wide header costs nothing in the source and much in
+	// memory. The table reader pads the grid within the cell budget;
+	// RenderSpec pads.
+	b.kind, b.content = kTable, s
+	b.cols, b.rows = len(cells(head)), strings.Count(s, "\n")
 	return nil
 }
 

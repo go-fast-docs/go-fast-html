@@ -14,8 +14,12 @@ package md
 
 import (
 	"context"
+	"math"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // MaxNest bounds the nesting of block quotes and lists. A marker past it
@@ -72,16 +76,51 @@ type block struct {
 	fenceLen, fenceOff int
 	info               string
 	htmlType           int
-	rows               [][]string // of a table: the header row first
+	// Of a table: the columns of its header row, and its rows, the header
+	// row with them. Their text stays in content, a line each, the
+	// delimiter row the second, and is split when it is rendered, so that
+	// rows there is no room for (Doc.Render) cost no more than their text.
+	cols, rows int
 	// lineAt is where each line's text is in the source, of a paragraph,
 	// a heading and a table: [start, end) (a row's place). Of a paragraph
 	// and a heading it maps the inline content to the source (srcMap).
-	lineAt [][2]int
+	lineAt []lineSpan
+	// lineBase is the offset the spans of lineAt count from, -1 once they
+	// cannot (a paragraph longer than 4 GiB), where lineAt stays empty.
+	lineBase int
 	// cut counts the bytes a task-list marker took from the front of a
 	// paragraph's content, which its first line of lineAt still has.
 	cut   int
 	task  uint8  // of a task-list item's paragraph: 1 open, 2 done
 	label string // of a footnote definition, normalized
+}
+
+// lineSpan is where a line's text is in the source, [start, end), from
+// the first line's place on (block.lineBase): half the bytes of two
+// offsets, for a table of short rows has a line for every three bytes.
+type lineSpan [2]uint32
+
+// addLineAt records a line of the block, whose text is at [from, to).
+func (b *block) addLineAt(from, to int) {
+	switch {
+	case b.lineBase < 0:
+		return
+	case len(b.lineAt) == 0:
+		b.lineBase = from
+	case int64(to-b.lineBase) > math.MaxUint32:
+		b.lineAt, b.lineBase = nil, -1
+		return
+	}
+	if len(b.lineAt) == cap(b.lineAt) {
+		// Doubled: a paragraph, and a table, can have any number.
+		b.lineAt = slices.Grow(b.lineAt, max(len(b.lineAt), 4))
+	}
+	b.lineAt = append(b.lineAt, lineSpan{uint32(from - b.lineBase), uint32(to - b.lineBase)})
+}
+
+// line returns where the text of line i is in the source.
+func (b *block) line(i int) (from, to int) {
+	return b.lineBase + int(b.lineAt[i][0]), b.lineBase + int(b.lineAt[i][1])
 }
 
 // Ref is a link reference definition. TitleAt is where its title is in
@@ -438,20 +477,21 @@ func (p *parser) touch(b *block, end int) {
 
 func (p *parser) addLine() {
 	t := p.tip
-	var sb strings.Builder
+	if need := len(p.line) + 4; t.cb.Cap()-t.cb.Len() < need {
+		t.cb.Grow(need) // twice what it was
+	}
 	if p.partiallyConsumedTab {
 		p.offset++
-		sb.WriteString(strings.Repeat(" ", 4-p.column%4))
+		t.cb.WriteString(strings.Repeat(" ", 4-p.column%4))
 	}
 	text := p.line[min(p.offset, len(p.line)):]
-	sb.WriteString(text)
 	if t.kind == kHTML {
 		t.lines = append(t.lines, hline{text, p.lineStart + min(p.offset, len(p.line))})
 	}
 	if t.kind == kPara {
-		t.lineAt = append(t.lineAt, [2]int{p.lineStart + min(p.offset, len(p.line)), p.lineStart + len(p.line)})
+		t.addLineAt(p.lineStart+min(p.offset, len(p.line)), p.lineStart+len(p.line))
 	}
-	t.cb.WriteString(sb.String())
+	t.cb.WriteString(text)
 	t.cb.WriteByte('\n')
 	if !p.blank || t.kind == kHTML || t.kind == kCode && t.fenced {
 		p.touch(t, p.lineStart+len(p.line))
@@ -469,7 +509,7 @@ func (p *parser) finalize(b *block) {
 	}
 	switch b.kind {
 	case kPara:
-		b.content = p.takeRefdefs(b.content, newSrcMap(b.content, b.lineAt, 0))
+		b.content = p.takeRefdefs(b.content, b)
 		if strings.Trim(b.content, " \t\n") == "" {
 			// Only definitions: nothing is rendered, but the block stays
 			// so that a blank line before it still makes a list loose.
@@ -518,9 +558,13 @@ func (p *parser) finalize(b *block) {
 }
 
 // takeRefdefs removes the link reference definitions at the start of a
-// paragraph's content and records them; m maps the content to the
-// source, nil when that is not known.
-func (p *parser) takeRefdefs(s string, m *srcMap) string {
+// paragraph's content s and records them; the lines of b, the
+// paragraph, map it to the source (newSrcMap).
+func (p *parser) takeRefdefs(s string, b *block) string {
+	if s == "" || s[0] != '[' {
+		return s
+	}
+	m := newSrcMap(s, b, 0)
 	at := 0 // where s is in the content
 	for len(s) > 0 && s[0] == '[' {
 		n := p.refdef(s, m, at)
@@ -608,7 +652,7 @@ func spnl(s string, i int) int {
 func normLabel(s string) string {
 	// Go has no full case folding; the one fold that changes length and
 	// matters in practice, sharp s to "ss", is done by hand.
-	l := strings.ReplaceAll(strings.ToLower(strings.Join(strings.Fields(s), " ")), "ß", "ss")
+	l := strings.ReplaceAll(strings.ToLower(strings.Join(clean.Fields(s), " ")), "ß", "ss")
 	return strings.ToUpper(l)
 }
 
@@ -618,19 +662,21 @@ func normLabel(s string) string {
 // the rest of a tab the block's indentation took part of; they map to the
 // start of the line's text.
 type srcMap struct {
-	starts, ends []int    // of each line in the content, without its line end
-	pads         []int    // the spaces at its start that the source does not have
-	lineAt       [][2]int // of each line in the source
+	starts, ends []int // of each line in the content, without its line end
+	pads         []int // the spaces at its start that the source does not have
+	b            *block
+	lineAt       []lineSpan // of each line in the source, with b's lineBase
 }
 
 // newSrcMap maps content, whose first line had cut bytes taken from its
-// front (a task-list marker), with the lines lineAt; nil when they do
-// not match.
-func newSrcMap(content string, lineAt [][2]int, cut int) *srcMap {
+// front (a task-list marker), with the lines of b (lineAt); nil when they
+// do not match.
+func newSrcMap(content string, b *block, cut int) *srcMap {
+	lineAt := b.lineAt
 	if len(lineAt) == 0 {
 		return nil
 	}
-	m := &srcMap{lineAt: lineAt}
+	m := &srcMap{b: b, lineAt: lineAt}
 	start := -cut
 	rest := strings.TrimSuffix(content, "\n")
 	for i := range lineAt {
@@ -646,7 +692,7 @@ func newSrcMap(content string, lineAt [][2]int, cut int) *srcMap {
 		if i == 0 {
 			w += cut
 		}
-		pad := w - (lineAt[i][1] - lineAt[i][0])
+		pad := w - int(lineAt[i][1]-lineAt[i][0])
 		if pad < 0 {
 			return nil
 		}
@@ -666,7 +712,7 @@ func newSrcMap(content string, lineAt [][2]int, cut int) *srcMap {
 func (m *srcMap) at(c int) int {
 	i := max(sort.SearchInts(m.starts, c+1)-1, 0)
 	if c >= m.ends[i] {
-		return m.lineAt[i][1]
+		return m.b.lineBase + int(m.lineAt[i][1])
 	}
-	return m.lineAt[i][0] + max(c-m.starts[i]-m.pads[i], 0)
+	return m.b.lineBase + int(m.lineAt[i][0]) + max(c-m.starts[i]-m.pads[i], 0)
 }

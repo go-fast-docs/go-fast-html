@@ -56,9 +56,22 @@ const (
 
 // Node is one node of the tree.
 type Node struct {
-	Type  Type
+	Type Type
+	NS   NS
+	WS   WS
+	// Reopened says the element is a formatting element reopened after a
+	// block closed it, as browsers do: a copy, with the original's
+	// attributes, of an element that stands earlier in the source.
+	Reopened bool
+	open     bool
+	scopes   scope
+	// Display holds the reasons the page declares that the node is not
+	// displayed or has no ink, following inheritance as CSS does. For an
+	// element it covers the element and everything in it.
+	Display gofastcore.Display
+	depth   int32
+
 	Name  string // lowercased element name
-	NS    NS
 	Attrs []lexer.Attr
 	// Text is the text of a text or comment node.
 	Text string
@@ -66,21 +79,8 @@ type Node struct {
 	// from its start tag to the end of its end tag or of the last thing
 	// in it.
 	Start, End int
-	// Display holds the reasons the page declares that the node is not
-	// displayed or has no ink, following inheritance as CSS does. For an
-	// element it covers the element and everything in it.
-	Display gofastcore.Display
-	WS      WS
-	// Reopened says the element is a formatting element reopened after a
-	// block closed it, as browsers do: a copy, with the original's
-	// attributes, of an element that stands earlier in the source.
-	Reopened bool
 
 	Parent, FirstChild, LastChild, Prev, Next *Node
-
-	depth  int32
-	open   bool
-	scopes scope
 }
 
 // Depth returns how deeply the node is nested in its tree.

@@ -741,6 +741,9 @@ type pageConfig struct {
 	// values are the attribute values the HTML a Markdown text became
 	// gives apart (md.HTML.Values).
 	values []md.Value
+	// full says that HTML ends at a row of a table the text budget has no
+	// room for (md.HTML.Full).
+	full bool
 	// image resolves an image address, as for EPUB, where images are in
 	// the archive.
 	image    func(src string) (blocks.ImageRef, bool)
@@ -860,7 +863,7 @@ func (e *Extractor) page(ctx context.Context, src []byte, format string, pc page
 		// The HTML the Markdown becomes counts as decoded bytes.
 		// The renderer stops at the limit between two pieces of inline
 		// content, so that the last piece written can go past it.
-		h := d.Render(int(min(max(decode.Left(), 0), math.MaxInt32)))
+		h := d.Render(int(min(max(decode.Left(), 0), math.MaxInt32)), text.Left())
 		took := decode.Take(int64(len(h.B)))
 		if !cut {
 			switch {
@@ -877,7 +880,7 @@ func (e *Extractor) page(ctx context.Context, src []byte, format string, pc page
 		page = h.B
 		source = func(i int) int64 { return m.Source(h.Source(i)) }
 		mdReplaced = h.Replaced
-		pc.values = h.Values
+		pc.values, pc.full = h.Values, h.Full
 	}
 
 	var fmBlock []gofastcore.Block
@@ -926,7 +929,8 @@ type walked struct {
 // blocks. source maps its offsets to the input's; nil gives none.
 func (e *Extractor) walk(ctx context.Context, page []byte, source func(int) int64, pc pageConfig) (walked, error) {
 	opts := pc.opts
-	tree, err := dom.Parse(ctx, page, dom.Options{MaxDepth: e.MaxDepth, XHTML: pc.xhtml, Given: given(pc.values, pc.text)})
+	left := pc.text.Left()
+	tree, err := dom.Parse(ctx, page, dom.Options{MaxDepth: e.MaxDepth, XHTML: pc.xhtml, Given: given(pc.values, pc.text), Room: &left, Links: opts.Spans})
 	if err != nil {
 		return walked{}, err
 	}
@@ -943,6 +947,12 @@ func (e *Extractor) walk(ctx context.Context, page []byte, source func(int) int6
 	// A value written into text (lexer.Given) that the text budget
 	// refused ended the page there.
 	res.Cut = res.Cut || tree.Cut
+	if (tree.Full || pc.full) && !res.Cut {
+		// The rows of its tables take more than the budget has left: the
+		// walk ends in them, if not before.
+		pc.text.Exhaust()
+		res.Cut = true
+	}
 	return walked{res: res, caps: tree.Caps, flattened: tree.Flattened, replaced: tree.Replaced}, nil
 }
 

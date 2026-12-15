@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/css"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 )
@@ -115,4 +116,4 @@ func (s state) child(name string, ns NS, attrs []lexer.Attr, style *css.Style) s
 	return c
 }
 
-func keyword(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+func keyword(s string) string { return strings.ToLower(clean.TrimSpace(s)) }

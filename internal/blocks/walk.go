@@ -900,7 +900,12 @@ func (w *walker) srcdoc(n *dom.Node, doc string) {
 // href>: a srcdoc document takes its parent's, the page's or that of the
 // data: document it is in (containerRef).
 func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data bool, limit, base int) {
-	tree, err := dom.Parse(w.ctx, doc, dom.Options{MaxDepth: limit - base, XHTML: xhtml})
+	opt := dom.Options{MaxDepth: limit - base, XHTML: xhtml, Links: w.cfg.Spans}
+	if w.cell == 0 {
+		left := w.cfg.Budget.Left()
+		opt.Room = &left
+	}
+	tree, err := dom.Parse(w.ctx, doc, opt)
 	if err != nil {
 		w.stop = true
 		return
@@ -943,6 +948,12 @@ func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data b
 	w.lastHref, w.lastRef = "", ""
 	w.children(tree.Root)
 	w.softFlush()
+	if tree.Full && !w.stop && w.ctx.Err() == nil {
+		// The rows of the document take more than the budget has left:
+		// the walk ends in them, if not before.
+		w.cfg.Budget.Exhaust()
+		w.res.Cut, w.stop = true, true
+	}
 	w.frame, w.frameStart, w.frameEnd, w.frameDepth = frame, fs, fe, depth
 	w.opaque, w.dataBase = opaque, dataBase
 	w.lastHref, w.lastRef = "", ""

@@ -33,6 +33,12 @@ type Options struct {
 	XHTML bool
 	// Given is what the input holds apart (lexer.Given), nil for none.
 	Given *lexer.Given
+	// Room, when not nil, is what is left of the text budget the tree is
+	// walked with: the tree ends at the first row of a table there is no
+	// room for (Doc.Full), and so do the elements the table is in. Links
+	// says that a cell that is a link has a detail (blocks.Config.Spans).
+	Room  *int64
+	Links bool
 }
 
 // Doc is a parsed document.
@@ -52,6 +58,9 @@ type Doc struct {
 	// Cut reports that Options.Given refused a value to text, where the
 	// input was read as ending (lexer.Given).
 	Cut bool
+	// Full reports that the rows of tables take more than Options.Room,
+	// and that the input was read as ending there.
+	Full bool
 }
 
 // Caps reports bounds of the builder, other than nesting, that were
@@ -115,6 +124,7 @@ type builder struct {
 	form   *Node
 	styles map[*lexer.Attr]*css.Style
 	xhtml  bool
+	room   room
 }
 
 // Parse builds the tree of src, which must be UTF-8. It returns ctx's
@@ -127,6 +137,7 @@ func Parse(ctx context.Context, src []byte, opt Options) (*Doc, error) {
 		maxStack: opt.MaxStack,
 		clones:   len(src)/4 + 4096,
 		xhtml:    opt.XHTML,
+		room:     newRoom(opt, len(src)),
 	}
 	b.lx.Given = opt.Given
 	if b.maxDepth <= 0 {
@@ -151,10 +162,16 @@ func Parse(ctx context.Context, src []byte, opt Options) (*Doc, error) {
 		b.token(&t)
 		top := b.top()
 		b.lx.CDATA = top.node.NS != HTML
+		if b.room.left < 0 {
+			break
+		}
 	}
-	b.lastEnd = len(src)
+	full := b.room.left < 0
+	if !full {
+		b.lastEnd = len(src)
+	}
 	b.popTo(1)
-	return &Doc{Root: b.root, Limited: b.limited, Flattened: b.flat, Caps: b.caps, Replaced: b.lx.Replaced, Cut: b.lx.Cut, b: b}, nil
+	return &Doc{Root: b.root, Limited: b.limited, Flattened: b.flat, Caps: b.caps, Replaced: b.lx.Replaced, Cut: b.lx.Cut, Full: full, b: b}, nil
 }
 
 func (b *builder) top() *entry { return &b.stack[len(b.stack)-1] }
@@ -244,7 +261,12 @@ func (b *builder) text(t *lexer.Token) {
 	switch {
 	case space:
 		// White space goes where the current node is: in a table it
-		// stays in the table, and it reopens no formatting element.
+		// stays in the table, and it reopens no formatting element. In a
+		// table whose rows are counted it is no text of the page, and is
+		// left out: written between rows it is a node a row.
+		if b.room.on && b.room.between(top.node) {
+			return
+		}
 	case isTableContext(top.node):
 		// Other text goes in front of the table (foster parenting),
 		// inside the formatting elements a block closed, reopened
@@ -330,6 +352,9 @@ func (b *builder) insertAt(t *lexer.Token, ns NS, void bool, parent, ref *Node, 
 	}
 	n.open = true
 	b.stack = append(b.stack, entry{node: n, box: box, st: st})
+	if b.room.on && ns == HTML {
+		b.put(n)
+	}
 	return n
 }
 
@@ -388,6 +413,9 @@ func (b *builder) popTo(i int) {
 		e.node.open = false
 		if b.lastEnd > e.node.End {
 			e.node.End = b.lastEnd
+		}
+		if b.room.on && e.node.NS == HTML {
+			b.closed(e.node)
 		}
 		if e.node.NS == HTML && pushesMarker[e.node.Name] {
 			b.clearToMarker()
@@ -1201,9 +1229,9 @@ var (
 )
 
 // nodeBlock is how many nodes are allocated at once: one allocation for
-// many nodes, which all live as long as the tree. 224 nodes of 144 bytes
+// many nodes, which all live as long as the tree. 240 nodes of 128 bytes
 // stay under 32 KiB, above which the runtime allocates more slowly.
-const nodeBlock = 224
+const nodeBlock = 240
 
 // node returns a new node with the value v, from the current block.
 func (b *builder) node(v Node) *Node {
