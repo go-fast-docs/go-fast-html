@@ -478,7 +478,11 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		return e.mhtml(ctx, doc, src, opts, text, decode)
 	}
 	if format == "ipynb" {
-		return e.notebook(ctx, doc, src, opts, text, decode)
+		doc, err := e.notebook(ctx, doc, src, opts, text, decode)
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // what it did not decode since is not there
+		}
+		return doc, err
 	}
 	if format == "json" || format == "yaml" {
 		return e.dataText(ctx, doc, src, format, opts, text, decode)

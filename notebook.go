@@ -128,7 +128,7 @@ func (e *Extractor) notebook(ctx context.Context, doc *gofastcore.Document, src 
 		internal: func(ref string) bool { return strings.HasPrefix(ref, "attachment:") }}
 	r.agg = &blocks.Result{}
 	// Where each cell is in the input: its blocks are located there.
-	if spans := nbCellSpans(src, r.v3); len(spans) == len(cells) {
+	if spans := nbCellSpans(ctx, src, r.v3); len(spans) == len(cells) {
 		r.spans, r.bom = spans, bom
 	}
 	for i, raw := range cells {
@@ -205,8 +205,8 @@ type nbReader struct {
 // decodeJSON decodes raw into v and reports whether it could. A value of
 // the wrong type is counted.
 func (r *nbReader) decodeJSON(raw json.RawMessage, v any) bool {
-	if len(raw) == 0 || string(raw) == "null" {
-		return false
+	if len(raw) == 0 || string(raw) == "null" || r.ctx.Err() != nil {
+		return false // with the context done, the notebook is not given
 	}
 	if err := json.Unmarshal(raw, v); err != nil {
 		r.wrongType++
@@ -919,7 +919,7 @@ func terminal(s string) string {
 // of the cells: the objects of the top-level "cells" array (version 4),
 // or of each worksheet's "cells" (version 3). nil when src cannot be
 // scanned to its end.
-func nbCellSpans(src []byte, v3 bool) [][2]int {
+func nbCellSpans(ctx context.Context, src []byte, v3 bool) [][2]int {
 	sc := jsonscan.New(src)
 	var spans [][2]int
 	keyAt := map[int]string{} // the last key read at each depth
@@ -929,9 +929,9 @@ func nbCellSpans(src []byte, v3 bool) [][2]int {
 	}
 	inCells := false
 	start := -1
-	for {
+	for n := 0; ; n++ {
 		tok, ok, err := sc.Next()
-		if err != nil {
+		if err != nil || n&4095 == 4095 && ctx.Err() != nil {
 			return nil
 		}
 		if !ok {
