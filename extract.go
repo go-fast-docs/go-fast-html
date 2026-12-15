@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/css"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
@@ -63,7 +64,12 @@ const (
 //	                          character (&#0;, a surrogate, a number past
 //	                          U+10FFFF), are read as U+FFFD
 //	text.control_characters_removed  control characters with no meaning
-//	                          as text were removed from the text, counted
+//	                          as text (the C0 controls and U+007F) were
+//	                          removed from the text, counted
+//	text.c1_read_as_windows_1252  code points from U+0080 to U+009F were
+//	                          read as the windows-1252 characters of their
+//	                          value (U+0080 as the euro sign), and the five
+//	                          that have none replaced by U+FFFD, counted
 //	text.encoding_detected    the input declares no encoding and is not
 //	                          UTF-8; it was read in the encoding its bytes
 //	                          were recognised as
@@ -408,13 +414,17 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 	if size > gofastcore.ResolveLimit(opts.Limits.MaxInputBytes, DefaultMaxInputBytes) {
 		return nil, fmt.Errorf("gofasthtml: input of %d bytes is larger than the limit: %w", size, gofastcore.ErrLimitExceeded)
 	}
-	src := inputBuffer(size)
-	if n, err := r.ReadAt(src, 0); n < len(src) {
-		releaseInput(src)
-		if err == nil || errors.Is(err, io.EOF) {
-			err = io.ErrUnexpectedEOF
+	// Bytes given up to the document are read in place (OwnedBytes).
+	src, owned := gofastcore.BytesOf(r, size)
+	if !owned {
+		src = inputBuffer(size)
+		if n, err := r.ReadAt(src, 0); n < len(src) {
+			releaseInput(src)
+			if err == nil || errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, fmt.Errorf("gofasthtml: reading input: %v: %w", err, gofastcore.ErrMalformed)
 		}
-		return nil, fmt.Errorf("gofasthtml: reading input: %v: %w", err, gofastcore.ErrMalformed)
 	}
 
 	format := e.Format
@@ -426,7 +436,9 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		// What these keep of the input is copied (TestInputReused), so
 		// its buffer goes to the next input. An EPUB's or an MHTML file's
 		// is not reused.
-		defer releaseInput(src)
+		if !owned {
+			defer releaseInput(src)
+		}
 		var free func()
 		src, free = protect(src)
 		defer free()
@@ -484,7 +496,7 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		doc.Metadata = res.Meta
 	}
 	if fm.lang != "" {
-		cut, listLeft := applyFrontMatter(&doc.Metadata, fm, &t.controls)
+		cut, listLeft := applyFrontMatter(&doc.Metadata, fm, &t.cleaned)
 		if cut > 0 {
 			doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 				fmt.Sprintf("%s of the front matter cut or left out in the metadata (whole in its block): values cut at %d bytes, values whose key path is longer than %d bytes left out", count(cut, "value", "values"), MaxMetaValue, maxFrontMatterKey))
@@ -533,7 +545,7 @@ type tally struct {
 	charsets      []undecoded        // declared encodings not decoded, each once with the encoding read
 	charsetCount  map[undecoded]int  // how many pages declare each
 	transport     string             // Extractor.Charset, when not decoded
-	controls      int                // control characters dropped from document-level text: metadata, outline
+	cleaned       clean.Counts       // what cleaning did to document-level text: metadata, outline
 	detected      []string           // encodings recognised from the bytes, each once
 	detectedCount map[string]int     // how many pages were read in each
 	stored        []gofastcore.Block // for the stored part
@@ -546,7 +558,7 @@ type undecoded struct{ label, as string }
 // undecoded records that a page declares label, which is no encoding
 // decoded here, and was read in enc.
 func (t *tally) undecoded(label string, enc charset.Encoding) {
-	u := undecoded{blocksLabel(label), encodingName(enc)}
+	u := undecoded{clean.Label(label), encodingName(enc)}
 	if t.charsetCount[u] == 0 {
 		if t.charsetCount == nil {
 			t.charsetCount = map[undecoded]int{}
@@ -591,7 +603,7 @@ func ignoredLabel(r charset.Result, label string) charset.Result {
 // a chapter of an EPUB, which is then read as windows-1252.
 func (t *tally) sniffed(enc *charset.Result, chapter bool) error {
 	if enc.Transport != "" {
-		t.transport = blocksLabel(enc.Transport)
+		t.transport = clean.Label(enc.Transport)
 	}
 	if enc.Unknown && !chapter {
 		return ErrEncodingUnknown
@@ -614,9 +626,7 @@ func (t *tally) sniffed(enc *charset.Result, chapter bool) error {
 
 // finish adds the document's warnings.
 func (t *tally) finish(doc *gofastcore.Document) {
-	if t.controls > 0 {
-		doc.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(t.controls, "the document's metadata and outline"))
-	}
+	warn.Cleaned(doc.Warn, t.cleaned, "the document's metadata and outline")
 	if len(t.detected) == 1 && t.detectedCount[t.detected[0]] == 1 {
 		doc.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextEncodingDetected,
 			fmt.Sprintf("no encoding is declared and the text is not UTF-8; it was read as %s, recognised from its bytes; "+
@@ -871,10 +881,12 @@ func (e *Extractor) page(ctx context.Context, src []byte, format string, pc page
 	}
 
 	var fmBlock []gofastcore.Block
+	var fmCleaned clean.Counts // of its text, which is the part's
 	if fm.lang != "" {
-		b := frontMatterBlock(decoded, fm, m.Source, &t.controls)
+		var cleaned clean.Counts
+		b := frontMatterBlock(decoded, fm, m.Source, &cleaned)
 		if strings.TrimSpace(b.Text) != "" && text.Take(gofastcore.BlockCost+len(b.Text)) {
-			fmBlock = append(fmBlock, b)
+			fmBlock, fmCleaned = append(fmBlock, b), cleaned
 		}
 	}
 	w, err := e.walk(ctx, page, source, pc)
@@ -882,6 +894,7 @@ func (e *Extractor) page(ctx context.Context, src []byte, format string, pc page
 		return nil, err
 	}
 	w.replaced += mdReplaced
+	w.res.Cleaned.Add(fmCleaned)
 	part.Blocks = w.res.Blocks
 	if len(fmBlock) > 0 {
 		part.Blocks = append(fmBlock, part.Blocks...)
@@ -1003,7 +1016,8 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 	for _, d := range []struct {
 		l  blocks.Labels
 		as string
-	}{{res.DataCharsetUTF8, "UTF-8"}, {res.DataCharsetUnsupported, "windows-1252"}} {
+	}{{res.DataCharsetUTF8, "UTF-8"}, {res.DataCharsetUnsupported, "windows-1252"},
+		{res.DataCharsetUTF16LE, "utf-16le"}, {res.DataCharsetUTF16BE, "utf-16be"}} {
 		if l := d.l; l.N > 0 {
 			part.Warn(gofastcore.SeverityWarning, WarnCharsetUnsupported,
 				count(l.N, "HTML document in a data: address declares an encoding", "HTML documents in data: addresses declare an encoding")+
@@ -1034,6 +1048,8 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 		// title is used, as the chapter's name. A notebook's is in its
 		// JSON, not in the HTML of its cells.
 		t.meta.add(res)
+		t.cleaned.Add(res.TitleCleaned)
+		t.cleaned.Add(res.MetaCleaned)
 	}
 	if res.AnchorsLeftOut > 0 {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
@@ -1047,9 +1063,7 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			count(res.AnchorSpansLeftOut, "id inside a block has", "ids inside a block have")+fmt.Sprintf(" no anchor span: %d were open, or waiting for text, at once", blocks.MaxOpenAnchors))
 	}
-	if res.Controls > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(res.Controls, "the text"))
-	}
+	warn.Cleaned(part.Warn, res.Cleaned, "")
 	// Worded as go-fast-xml words MathML it reads as plain text. What the
 	// page gives in a data: address and is not read is counted too.
 	unread := append([]gofastcore.Unread{
@@ -1120,7 +1134,7 @@ func quotedLabels(l blocks.Labels) string {
 func labelList(l blocks.Labels, quoted bool) string {
 	list := make([]string, len(l.List))
 	for i, s := range l.List {
-		s = blocksLabel(s)
+		s = clean.Label(s)
 		if quoted {
 			s = fmt.Sprintf("%q", s)
 		}
@@ -1189,24 +1203,6 @@ func builderCaps(part *gofastcore.Part, c dom.Caps) {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("%s longer than %d KiB; the declarations past %d KiB were not read", count(c.Styles, "style attribute is", "style attributes are"), css.MaxLen>>10, css.MaxLen>>10))
 	}
-}
-
-// blocksLabel makes a declared encoding label safe to quote.
-func blocksLabel(s string) string {
-	out := []rune{}
-	for _, r := range s {
-		if r < 0x20 || r == 0x7F || r >= 0x80 && r < 0xA0 {
-			continue
-		}
-		out = append(out, r)
-	}
-	return string(out)
-}
-
-// controlsMessage says that n control characters were removed from what.
-func controlsMessage(n int, what string) string {
-	return count(n, "control character", "control characters") + " with no meaning as text " +
-		map[bool]string{true: "was", false: "were"}[n == 1] + " removed from " + what
 }
 
 // Input buffers are reused from one document to the next, in classes of

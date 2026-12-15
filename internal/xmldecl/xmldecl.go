@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // Encoding returns the label the encoding declaration of b's XML
@@ -82,7 +83,7 @@ func space(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 // declaration that reads as ASCII is a mislabel, read as UTF-8 as the
 // HTML standard reads such a <meta>.
 func Declared(label, transport string) charset.Result {
-	r := charset.Result{From: charset.FromMeta, Declared: string(bytes.ToLower(bytes.TrimSpace([]byte(label)))), Transport: transport}
+	r := charset.Result{From: charset.FromMeta, Declared: string(bytes.ToLower(clean.TrimSpaceBytes([]byte(label)))), Transport: transport}
 	enc, ok := charset.Lookup(label)
 	switch {
 	case !ok:

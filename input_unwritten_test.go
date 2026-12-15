@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // TestCleanCodeLeavesInput: cleanCode writes nothing into the text it is
@@ -19,7 +20,7 @@ import (
 func TestCleanCodeLeavesInput(t *testing.T) {
 	for _, s := range []string{"a\r\nb\r\nc", "a\rb\rc", "a\nb\x01\nc", "a\x7Fb\nc\u0085d\r\ne", "\r\n\r\nx\r\n"} {
 		b := []byte(s)
-		n := 0
+		var n clean.Counts
 		got := cleanCode(b, &n)
 		if string(b) != s {
 			t.Errorf("%q: the input became %q", s, b)
@@ -89,7 +90,7 @@ var notReadRe = regexp.MustCompile(`\((\d+) lines? not read\)`)
 // "\r\n" and "\r" line ends, and with control characters, by the text
 // budget at every point: the location of each code block is the input
 // its text is made of, and the lines said not read are those after the
-// last block.
+// last block, and after the commas and brackets that follow it on its line.
 func TestCodeLocationAtEveryCut(t *testing.T) {
 	for _, c := range codeCutCases() {
 		src := []byte(c.src)
@@ -107,7 +108,7 @@ func TestCodeLocationAtEveryCut(t *testing.T) {
 					t.Fatalf("%s %q, budget %d: block %d, %v at %d+%d after %d", c.name, c.src, budget, i, b.Kind, l.Offset, l.Length, end)
 				}
 				end = l.Offset + l.Length
-				n := 0
+				var n clean.Counts
 				if b.Kind == gofastcore.KindTable {
 					checkRows(t, src, b)
 				} else if got := cleanCode(src[l.Offset:end], &n); got != b.Text {
@@ -121,6 +122,12 @@ func TestCodeLocationAtEveryCut(t *testing.T) {
 				}
 				cuts++
 				from := int(end)
+				for from > 0 && src[end-1] != '\n' && src[end-1] != '\r' && from < len(src) && strings.IndexByte(",[]{} \t", src[from]) >= 0 {
+					from++ // after the last block, on its line
+				}
+				if from < len(src) && src[from] != '\n' && src[from] != '\r' {
+					from = int(end) // there is text: the line was not read whole
+				}
 				if from > 0 && from < len(src) && src[from-1] != '\n' && src[from-1] != '\r' && (src[from] == '\n' || src[from] == '\r') {
 					_, from = lineAt(src, from) // the line end of the last block's last line
 				}
@@ -165,7 +172,7 @@ func TestCodeLocationOtherFormats(t *testing.T) {
 						t.Fatalf("%s %q, budget %d: block %d at %d+%d", c.name, s, budget, i, l.Offset, l.Length)
 					}
 					at := src[l.Offset : l.Offset+l.Length]
-					n := 0
+					var n clean.Counts
 					switch b.Kind {
 					case gofastcore.KindCode:
 						if !linesIn(cleanCode(at, &n), b.Text) {
@@ -198,7 +205,7 @@ func linesIn(at, text string) bool {
 func checkRows(t *testing.T, src []byte, b gofastcore.Block) {
 	t.Helper()
 	for r, rl := range b.Table.RowLocs {
-		n := 0
+		var n clean.Counts
 		row := cleanCode(src[rl.Offset:rl.Offset+rl.Length], &n)
 		if r == 0 && rl.Length == 0 {
 			continue // a header made of the keys

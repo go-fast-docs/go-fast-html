@@ -2,6 +2,7 @@ package blocks
 
 import (
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"strings"
 )
@@ -54,7 +55,7 @@ func (w *walker) attrNotes(n *dom.Node, label string) {
 	var link string
 	if n.NS == dom.HTML && n.Name == "area" {
 		if href, ok := n.Attr("href"); ok {
-			if href = strings.TrimSpace(href); href != "" && w.cfg.Spans {
+			if href = clean.TrimSpace(href); href != "" && w.cfg.Spans {
 				link = cleanRef(href)
 			}
 		}
@@ -64,7 +65,7 @@ func (w *walker) attrNotes(n *dom.Node, label string) {
 		if !textAttr(a.Name, n.Name) {
 			continue
 		}
-		v, ctl := cleanProse(a.Value, true)
+		v, cleaned := cleanProse(a.Value, true)
 		if v == "" || v == label || contains(seen, v) {
 			continue
 		}
@@ -79,14 +80,13 @@ func (w *walker) attrNotes(n *dom.Node, label string) {
 				}
 			}
 		}
-		w.res.Controls += ctl
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
 			Attrs:   map[string]string{gofastcore.AttrNoteType: NoteAttribute, AttrAttribute: strings.Clone(a.Name)},
 			Display: n.Display, Loc: w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))}
 		if link != "" {
 			b.Spans = []gofastcore.Span{{Start: 0, End: len(v), Href: link}}
 		}
-		w.later(b)
+		w.later(b, cleaned)
 	}
 }
 

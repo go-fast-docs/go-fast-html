@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/xmldecl"
@@ -32,15 +33,15 @@ func parseData(s string) (d dataAddr, ok bool) {
 	}
 	d.body = body
 	mime, params, _ := strings.Cut(head, ";")
-	d.mime = strings.ToLower(strings.TrimSpace(mime))
+	d.mime = strings.ToLower(clean.TrimSpace(mime))
 	for params != "" {
 		var p string
 		p, params, _ = strings.Cut(params, ";")
-		p = strings.TrimSpace(p)
+		p = clean.TrimSpace(p)
 		if strings.EqualFold(p, "base64") {
 			d.base64 = true
-		} else if k, v, found := strings.Cut(p, "="); found && strings.EqualFold(strings.TrimSpace(k), "charset") {
-			d.charset = strings.Trim(strings.TrimSpace(v), "\"'")
+		} else if k, v, found := strings.Cut(p, "="); found && strings.EqualFold(clean.TrimSpace(k), "charset") {
+			d.charset = strings.Trim(clean.TrimSpace(v), "\"'")
 		}
 	}
 	return d, true
@@ -74,7 +75,7 @@ func dataBytes(d dataAddr, limit int) (data []byte, repaired, cut bool) {
 }
 
 func decodeBase64(body string, limit int) (data []byte, repaired, cut bool) {
-	clean := make([]byte, 0, len(body))
+	b := make([]byte, 0, len(body))
 	pad := 0 // padding since the last character of the alphabet
 	for i := 0; i < len(body); i++ {
 		switch c := body[i]; {
@@ -83,7 +84,7 @@ func decodeBase64(body string, limit int) (data []byte, repaired, cut bool) {
 				repaired = true // padding before the end
 				pad = 0
 			}
-			clean = append(clean, c)
+			b = append(b, c)
 		case c == '=':
 			pad++
 		case c == ' ', c == '\t', c == '\n', c == '\r', c == '\f':
@@ -91,19 +92,19 @@ func decodeBase64(body string, limit int) (data []byte, repaired, cut bool) {
 			repaired = true
 		}
 	}
-	if pad > 0 && (pad > 2 || (len(clean)+pad)%4 != 0) {
+	if pad > 0 && (pad > 2 || (len(b)+pad)%4 != 0) {
 		repaired = true
 	}
-	if len(clean)%4 == 1 {
-		clean = clean[:len(clean)-1]
+	if len(b)%4 == 1 {
+		b = b[:len(b)-1]
 		repaired = true
 	}
-	if n := (limit/3 + 1) * 4; len(clean) > n {
-		clean, cut = clean[:n], true
+	if n := (limit/3 + 1) * 4; len(b) > n {
+		b, cut = b[:n], true
 	}
-	data = make([]byte, base64.RawStdEncoding.DecodedLen(len(clean)))
+	data = make([]byte, base64.RawStdEncoding.DecodedLen(len(b)))
 	// Only the alphabet, and no length of 4n+1: it cannot fail.
-	n, _ := base64.RawStdEncoding.Decode(data, clean)
+	n, _ := base64.RawStdEncoding.Decode(data, b)
 	data = data[:n]
 	if len(data) > limit {
 		data, cut = data[:limit], true
@@ -146,15 +147,16 @@ func unhex(c byte) byte {
 }
 
 // dataText decodes the text of d into UTF-8 and takes it from the decode
-// budget, cut there (cut). html decides its encoding as for an HTML
-// document (a byte order mark, the charset parameter, a <meta>
+// budget, cut there (cut). Its encoding is decided as for an HTML
+// document where it is one (a byte order mark, the charset parameter, a <meta>
 // declaration, the bytes), else as for text (no <meta>); what deciding it
 // found is counted in the result, as are faults of the encoding of the
 // data (dataBytes) and bytes not valid in the text's encoding. Of the data,
 // at most four bytes for each byte the budget has left are decoded (and
 // 64): no encoding read here makes less than a byte of text of four bytes,
 // but for ISO-2022-JP's escape sequences, which make none.
-func (w *walker) dataText(d dataAddr, html bool) (text []byte, cut bool) {
+func (w *walker) dataText(d dataAddr) (text []byte, cut bool) {
+	html := d.isHTML()
 	if d.body == "" {
 		return nil, false
 	}
@@ -180,17 +182,20 @@ func (w *walker) dataText(d dataAddr, html bool) (text []byte, cut bool) {
 	} else {
 		enc = charset.SniffText(data, d.charset)
 	}
-	if enc.Transport != "" {
-		w.res.DataCharsetIgnored.add(enc.Transport)
+	bad := enc.Transport
+	if enc.From == charset.FromBOM && d.charset != "" {
+		// The byte order mark decided before the label was looked at:
+		// what sniffing with no mark says of it.
+		bad = charset.SniffText(nil, d.charset).Transport
+	}
+	if bad != "" {
+		w.res.DataCharsetIgnored.add(bad)
 	}
 	if enc.Unsupported {
 		// As for a page: the label decides nothing, and text that is
 		// valid UTF-8 is read as UTF-8.
-		if enc = xmldecl.Undecoded(data, enc, cut); enc.Enc == charset.UTF8 {
-			w.res.DataCharsetUTF8.add(enc.Declared)
-		} else {
-			w.res.DataCharsetUnsupported.add(enc.Declared)
-		}
+		enc = xmldecl.Undecoded(data, enc, cut)
+		w.res.dataCharset(enc.Enc).add(enc.Declared)
 	}
 	if enc.Guessed || enc.Unknown {
 		label := enc.Enc.String()
@@ -200,6 +205,14 @@ func (w *walker) dataText(d dataAddr, html bool) (text []byte, cut bool) {
 		w.res.DataEncodingGuessed.add(label)
 	}
 	text, _, invalid, cutText := charset.Decode(data, enc, left)
+	if html && enc.From == charset.FromBOM {
+		// As for a page: the mark decided, and a label in the document's
+		// declaration that names no encoding decoded here is reported
+		// all the same, with the encoding the mark gave.
+		if label := xmldecl.UndecodedLabel(text, d.mime == "application/xhtml+xml"); label != "" {
+			w.res.dataCharset(enc.Enc).add(label)
+		}
+	}
 	w.res.DataInvalid += invalid
 	w.cfg.Decode.Take(int64(len(text)))
 	return text, cut || cutText
@@ -213,22 +226,24 @@ func (w *walker) dataCode(n *dom.Node, a lexer.Attr, d dataAddr, lang string) bo
 	if w.stop {
 		return false
 	}
-	out, cut := w.dataText(d, false)
+	out, cut := w.dataText(d)
 	if cut {
 		w.res.DataCut++
 	}
 	if len(out) == 0 {
 		return false
 	}
-	b := w.newBuf()
+	b := newBuf()
 	b.add(string(out), dom.Pre, 0, true)
 	text, _, _ := b.verbatimText()
+	cleaned := b.takeCounts()
 	if text == "" {
+		w.count(cleaned)
 		return false
 	}
 	return w.store(gofastcore.Block{Kind: gofastcore.KindCode, Text: text, Language: lang,
 		Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: cleanRef(a.Name)},
-		Loc:   w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))})
+		Loc:   w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))}, cleaned)
 }
 
 // frameSrc reads what a frame, iframe, embed or object loads from its
@@ -240,7 +255,7 @@ func (w *walker) dataCode(n *dom.Node, a lexer.Attr, d dataAddr, lang string) bo
 // read (Result.Inline), as is a data: address with no comma.
 func (w *walker) frameSrc(n *dom.Node, attr string, kind Ref) {
 	a, ok := attrOf(n, attr)
-	v := strings.TrimSpace(a.Value)
+	v := clean.TrimSpace(a.Value)
 	if !ok || !hasScheme(v, "data") {
 		w.srcRef(n, attr, kind)
 		return
@@ -273,7 +288,7 @@ func (w *walker) dataFrame(n *dom.Node, a lexer.Attr, d dataAddr) {
 	if w.stop {
 		return
 	}
-	text, cut := w.dataText(d, true)
+	text, cut := w.dataText(d)
 	if cut {
 		w.res.DataCut++
 	}
@@ -303,7 +318,7 @@ func (w *walker) containerRef(ref string) (string, bool) {
 	if w.dataBase == nil {
 		return ref, false
 	}
-	u, err := url.Parse(strings.TrimSpace(ref))
+	u, err := url.Parse(clean.TrimSpace(ref))
 	if err != nil {
 		return ref, false
 	}
@@ -352,7 +367,7 @@ func docBase(root *dom.Node) *url.URL {
 	for c := root.FirstChild; c != nil; {
 		if c.Type == dom.ElementNode && c.NS == dom.HTML && c.Name == "base" {
 			if href, ok := c.Attr("href"); ok {
-				u, err := url.Parse(strings.TrimSpace(href))
+				u, err := url.Parse(clean.TrimSpace(href))
 				if err != nil || !u.IsAbs() {
 					return nil
 				}
@@ -397,4 +412,45 @@ func (l *Labels) add(s string) {
 		return
 	}
 	l.List = append(l.List, strings.Clone(s))
+}
+
+// dataCharset is where the labels that decide nothing of the HTML
+// documents read in enc are counted.
+func (r *Result) dataCharset(enc charset.Encoding) *Labels {
+	switch enc {
+	case charset.UTF8:
+		return &r.DataCharsetUTF8
+	case charset.UTF16LE:
+		return &r.DataCharsetUTF16LE
+	case charset.UTF16BE:
+		return &r.DataCharsetUTF16BE
+	}
+	return &r.DataCharsetUnsupported
+}
+
+// merge adds what m counted to l, as if m's labels had been met after
+// l's.
+func (l *Labels) merge(m Labels) {
+	n := l.N + m.N
+	for _, s := range m.List {
+		l.add(s)
+	}
+	l.N, l.More = n, l.More || m.More
+}
+
+// AddData adds what reading the text of data: addresses found in s to r:
+// for a reader that walks a document
+// in several pieces (a notebook's cells).
+func (r *Result) AddData(s *Result) {
+	r.DataFrameDepth += s.DataFrameDepth
+	r.DataCut += s.DataCut
+	r.DataBase64Repaired += s.DataBase64Repaired
+	r.DataPercentRepaired += s.DataPercentRepaired
+	r.DataInvalid += s.DataInvalid
+	r.DataCharsetIgnored.merge(s.DataCharsetIgnored)
+	r.DataCharsetUTF8.merge(s.DataCharsetUTF8)
+	r.DataCharsetUnsupported.merge(s.DataCharsetUnsupported)
+	r.DataCharsetUTF16LE.merge(s.DataCharsetUTF16LE)
+	r.DataCharsetUTF16BE.merge(s.DataCharsetUTF16BE)
+	r.DataEncodingGuessed.merge(s.DataEncodingGuessed)
 }

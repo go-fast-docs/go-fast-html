@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/subtitle"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -50,7 +51,8 @@ func isWebVTT(src []byte) bool {
 
 // subtitleCounts counts what reading the cues found, for the warnings.
 type subtitleCounts struct {
-	unparsed, empty, stray, controls, cut, anchors, attrs, deep, replaced int
+	unparsed, empty, stray, cut, anchors, attrs, deep, replaced int
+	cleaned                                                     clean.Counts
 }
 
 // subtitles reads SubRip (srt) or WebVTT (vtt) into one part of kind
@@ -124,7 +126,7 @@ func (e *Extractor) subtitles(ctx context.Context, doc *gofastcore.Document, src
 			if it.Kind == subtitle.Cue {
 				c.empty++
 			}
-			c.controls += it.Controls
+			c.cleaned.Add(it.Cleaned)
 			c.replaced += it.Replaced
 			return true
 		}
@@ -167,7 +169,7 @@ func (e *Extractor) subtitles(ctx context.Context, doc *gofastcore.Document, src
 			spent = true
 			return false
 		}
-		c.controls += it.Controls
+		c.cleaned.Add(it.Cleaned)
 		c.replaced += it.Replaced
 		if it.Cut {
 			c.cut++
@@ -244,9 +246,7 @@ func (e *Extractor) subtitles(ctx context.Context, doc *gofastcore.Document, src
 	if spent {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(part.Kind, warn.TableCuts{}))
 	}
-	if c.controls > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(c.controls, "the text"))
-	}
+	warn.Cleaned(part.Warn, c.cleaned, "")
 	if c.replaced > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs,
 			replacedMessage(c.replaced))
@@ -340,7 +340,6 @@ func vttMetadata(doc *gofastcore.Document, part *gofastcore.Part, h *subtitle.He
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
 			"the file does not begin with the WebVTT signature; it was read as WebVTT all the same")
 	}
-	t.controls += h.Controls
 	cuts, left := 0, 0
 	full := map[string]bool{} // keys whose value was cut: nothing more is joined
 	// The values of a key are gathered in a buffer and written once, so
@@ -348,7 +347,8 @@ func vttMetadata(doc *gofastcore.Document, part *gofastcore.Part, h *subtitle.He
 	// far.
 	vals := map[string]*strings.Builder{}
 	var order []string
-	set := func(k, v string) {
+	set := func(k string, val subtitle.Value) {
+		v := val.Text
 		if v == "" {
 			return
 		}
@@ -368,34 +368,34 @@ func vttMetadata(doc *gofastcore.Document, part *gofastcore.Part, h *subtitle.He
 		} else {
 			b.WriteByte('\n')
 		}
-		b.WriteString(v[:min(len(v), blocks.MaxMeta+1)])
-		if b.Len() > blocks.MaxMeta {
+		if room := blocks.MaxMeta - b.Len(); len(v) > room {
+			v = charset.CutUTF8(v, max(room, 0))
+			val.Cleaned = warn.Given(string(val.Raw), val.Cleaned, len(v), subtitle.CleanLines)
 			cuts++
 			full[k] = true
 		}
+		b.WriteString(v)
+		t.cleaned.Add(val.Cleaned)
 	}
 	defer func() {
 		for _, k := range order {
-			v := vals[k].String()
-			if len(v) > blocks.MaxMeta {
-				n := blocks.MaxMeta
-				for n > 0 && !utf8.RuneStart(v[n]) {
-					n--
-				}
-				v = v[:n]
-			}
+			v := strings.TrimSuffix(vals[k].String(), "\n") // a value cut to nothing
 			if doc.Metadata.Extra == nil {
 				doc.Metadata.Extra = map[string]string{}
 			}
 			doc.Metadata.Extra[k] = v
 		}
 	}()
-	set("vtt.header", h.Text)
+	for _, v := range h.Text {
+		if set("vtt.header", v); full["vtt.header"] {
+			break // one value, cut once
+		}
+	}
 	for _, f := range h.Fields {
 		k := strings.ToLower(f.Key)
 		set("vtt."+k, f.Value)
-		if k == "language" && doc.Metadata.Language == "" && languageTag(f.Value) {
-			doc.Metadata.Language = f.Value
+		if k == "language" && doc.Metadata.Language == "" && languageTag(f.Text) {
+			doc.Metadata.Language = f.Text
 		}
 	}
 	for _, r := range h.Regions {

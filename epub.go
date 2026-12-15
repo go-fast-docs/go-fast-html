@@ -14,6 +14,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/epub"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // Defaults for EPUB.
@@ -74,7 +75,7 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		doc.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputAmbiguous,
 			fmt.Sprintf("%d member names occur more than once; the first of each was read", len(a.Duplicates)))
 	}
-	if mt, err := a.Read("mimetype", decode, 256); err != nil || strings.TrimSpace(string(mt)) != "application/epub+zip" {
+	if mt, err := a.Read("mimetype", decode, 256); err != nil || clean.TrimSpace(string(mt)) != "application/epub+zip" {
 		doc.Warn(gofastcore.SeverityInfo, WarnMimetype, "the mimetype member is missing or does not say application/epub+zip")
 	}
 	pkg, err := a.ReadPackage(decode)
@@ -84,8 +85,8 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		}
 		return nil, fmt.Errorf("gofasthtml: %v: %w", err, gofastcore.ErrMalformed)
 	}
-	var metaControls int
-	doc.Metadata, metaControls = epubMetadata(pkg)
+	var metaCleaned clean.Counts
+	doc.Metadata, metaCleaned = epubMetadata(pkg)
 	if pkg.MetaCut > 0 {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("%s of the package document longer than %d KiB, cut there",
@@ -117,7 +118,7 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 			return unknownEncryption
 		}
 	}
-	t := &tally{controls: metaControls}
+	t := &tally{cleaned: metaCleaned}
 
 	// The table of contents, counted before the first part.
 	spineIndex := map[string]int{}
@@ -198,13 +199,20 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("the table of contents has lists nested deeper than %d levels; those were not read", epub.MaxLevel))
 	}
+	titles := make([]bounded, len(entries))
+	for i, en := range entries {
+		titles[i] = cleanBounded(en.Title, epub.MaxTitle)
+		if titles[i].cut && !en.TitleCut {
+			tocCut.Titles++
+		}
+	}
 	if tocCut.Titles > 0 {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("%s in the table of contents longer than %d KiB, cut there", count(tocCut.Titles, "title is", "titles are"), epub.MaxTitle>>10))
 	}
 	names := map[int]string{}
-	for _, en := range entries {
-		title, ctl := blocks.Clean(en.Title)
+	for i, en := range entries {
+		title := titles[i].s
 		if title == "" {
 			continue
 		}
@@ -218,7 +226,7 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 			return doc, nil
 		}
 		n := spineIndex[en.Path]
-		t.controls += ctl
+		t.cleaned.Add(titles[i].n)
 		doc.Outline = append(doc.Outline, gofastcore.OutlineItem{Title: title, Level: max(en.Level, 1), Part: n})
 		if _, ok := names[n]; !ok && n > 0 {
 			names[n] = title
@@ -258,12 +266,16 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		// The chapter's name is its first entry in the table of
 		// contents, else its <title> (chapter).
 		part := gofastcore.Part{Kind: gofastcore.PartChapter, Number: n, Name: names[n]}
-		textWarned := false // the part says the text budget cut it
+		textWarned := false          // the part says the text budget cut it
+		var nameCleaned clean.Counts // of a name that is the chapter's title
 		it, ok := pkg.ByID[s.IDRef]
-		if ok && gofastcore.PathOK(it.Path) {
-			// The member is the chapter's place; a name that is no text a
-			// path may be (PathOK) gives none, and the chapter is read.
-			part.Path = it.Path
+		if ok {
+			// The member is the chapter's path, a control character in its
+			// name escaped (gofastcore.PathEscape). A name that is not
+			// valid UTF-8 gives none (PathOK), and the chapter is read.
+			if p := gofastcore.PathEscape(it.Path); gofastcore.PathOK(p) {
+				part.Path = p
+			}
 		}
 		switch {
 		case !ok || it.Path == "":
@@ -276,14 +288,14 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		case locked(it.Path) != "":
 			lockedChapters++
 			part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "the chapter is encrypted and was not read")
-			part.Warn(gofastcore.SeverityError, WarnEncrypted, "encrypted with "+blocksLabel(encrypted[it.Path]))
+			part.Warn(gofastcore.SeverityError, WarnEncrypted, "encrypted with "+clean.Label(encrypted[it.Path]))
 		default:
-			cut, err := e.chapter(ctx, a, pkg, it, opts, text, decode, &part, t, shown, locked, &noteRefs,
+			cut, titleCleaned, err := e.chapter(ctx, a, pkg, it, opts, text, decode, &part, t, shown, locked, &noteRefs,
 				pageTargets[it.Path], pageStarts[it.Path])
 			if err != nil {
 				return nil, err
 			}
-			textWarned = cut
+			textWarned, nameCleaned = cut, titleCleaned
 		}
 		if !s.Linear {
 			part.Warn(gofastcore.SeverityInfo, WarnNonLinear, "the spine marks this chapter linear=\"no\"")
@@ -291,6 +303,8 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		nameCut := false
 		if part.Name != "" && !text.Take(len(part.Name)) {
 			part.Name, nameCut = "", true
+		} else {
+			warn.Cleaned(part.Warn, nameCleaned, "the chapter's title")
 		}
 		switch {
 		case nameCut:
@@ -354,7 +368,7 @@ func xmlRepairs(doc *gofastcore.Document, reps ...epub.XMLRepair) {
 		name := clean.Label(r.Member)
 		var said []string
 		if r.Unsupported != "" {
-			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as %s", blocksLabel(r.Unsupported), encodingName(r.Enc)))
+			said = append(said, fmt.Sprintf("declares the encoding %q, which is not decoded, and was read as %s", clean.Label(r.Unsupported), encodingName(r.Enc)))
 		}
 		switch {
 		case r.Invalid > 0 && r.Disallowed > 0:
@@ -540,10 +554,12 @@ func emptyChapter() gofastcore.Part {
 	return p
 }
 
-// chapter reads one content document of the spine into part.
+// chapter reads one content document of the spine into part. It reports
+// whether the text budget cut it, and what cleaning did to the chapter's
+// title where that is its name.
 func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Package, it *epub.Item, opts *gofastcore.Options,
 	text *gofastcore.TextBudget, decode *gofastcore.DecodeBudget, part *gofastcore.Part, t *tally, shown map[string]bool,
-	locked func(string) string, refs *[]blocks.NoteRef, pageTargets map[string]string, pageStart string) (textCut bool, err error) {
+	locked func(string) string, refs *[]blocks.NoteRef, pageTargets map[string]string, pageStart string) (textCut bool, titleCleaned clean.Counts, err error) {
 	b, err := a.Read(it.Path, decode, -1)
 	if err != nil {
 		if errors.Is(err, epub.ErrBudget) {
@@ -551,7 +567,7 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 		} else {
 			part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "the chapter could not be read from the archive")
 		}
-		return false, nil
+		return false, titleCleaned, nil
 	}
 	overBudget := 0 // images whose data passed the decode budget
 	encImages := 0  // images encryption.xml lists, whose data is not read
@@ -611,7 +627,7 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 	}
 	res, err := e.page(ctx, b, "html", pc, part, t)
 	if err != nil {
-		return false, err
+		return false, titleCleaned, err
 	}
 	if overBudget > 0 {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
@@ -626,14 +642,14 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 		if part.Name == "" {
 			// No entry of the table of contents names the chapter: its
 			// <title> does.
-			part.Name = res.Meta.Title
+			part.Name, titleCleaned = res.Meta.Title, res.TitleCleaned
 			if res.TitleCut {
 				part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 					fmt.Sprintf("the chapter's title is longer than %d KiB; its name is cut there", blocks.MaxMeta>>10))
 			}
 		}
 	}
-	return res != nil && res.Cut, nil
+	return res != nil && res.Cut, titleCleaned, nil
 }
 
 // inSpine reports the members the spine reads as chapters.
@@ -738,7 +754,7 @@ items:
 			if hasProperty(it.Properties, "cover-image") || pkg.Meta["cover"] == it.ID {
 				b.Text = "cover"
 			}
-			if !text.Take(gofastcore.BlockCost + len(it.Path)*2 + len(img.Data)) {
+			if !text.Take(gofastcore.BlockCost + len(img.ID)*2 + len(img.Data)) {
 				cutAt = i
 				break items
 			}
@@ -762,7 +778,7 @@ items:
 					c.Warn(gofastcore.SeverityError, gofastcore.WarnChildEncrypted,
 						"META-INF/encryption.xml was not read in full, so whether it is encrypted is not known; not opened")
 				} else {
-					c.Warn(gofastcore.SeverityError, gofastcore.WarnChildEncrypted, "encrypted with "+blocksLabel(alg)+"; not opened")
+					c.Warn(gofastcore.SeverityError, gofastcore.WarnChildEncrypted, "encrypted with "+clean.Label(alg)+"; not opened")
 				}
 				addMember(doc, c, m)
 				continue
@@ -831,7 +847,7 @@ items:
 }
 
 func hasProperty(props, p string) bool {
-	for _, f := range strings.Fields(props) {
+	for _, f := range clean.Fields(props) {
 		if f == p {
 			return true
 		}
@@ -839,11 +855,33 @@ func hasProperty(props, p string) bool {
 	return false
 }
 
+// bounded is a string of an EPUB made into prose (blocks.Clean) and held
+// to a bound: n is what cleaning did to the part given, and cut says that
+// the bound left some out.
+type bounded struct {
+	s   string
+	n   clean.Counts
+	cut bool
+}
+
+// cleanBounded makes raw into prose of no more than limit bytes. Raw was
+// read up to the same bound, and what it gives can be longer: a code
+// point from U+0080 to U+009F, two bytes, is a character of three.
+func cleanBounded(raw string, limit int) bounded {
+	s, n := blocks.Clean(raw)
+	if len(s) <= limit {
+		return bounded{s: s, n: n}
+	}
+	s = cutUTF8(s, limit)
+	return bounded{s: s, n: warn.Given(raw, n, len(s), blocks.Clean), cut: true}
+}
+
 // epubMetadata maps the package's Dublin Core metadata. It returns the
-// number of control characters dropped from the values used.
-func epubMetadata(p *epub.Package) (gofastcore.Metadata, int) {
+// counts of what cleaning did to the values used, and adds those cut at
+// epub.MaxMeta once cleaned to p.MetaCut.
+func epubMetadata(p *epub.Package) (gofastcore.Metadata, clean.Counts) {
 	var m gofastcore.Metadata
-	controls := 0
+	var cleaned clean.Counts
 	extra := func(k, v string) {
 		if m.Extra == nil {
 			m.Extra = map[string]string{}
@@ -855,26 +893,30 @@ func epubMetadata(p *epub.Package) (gofastcore.Metadata, int) {
 	}
 	var ids []string
 	for _, dc := range p.DC {
-		v, ctl := blocks.Clean(dc.Value)
+		b := cleanBounded(dc.Value, epub.MaxMeta)
+		v := b.s
 		if v == "" {
 			continue
+		}
+		if b.cut && !dc.Cut {
+			p.MetaCut++
 		}
 		switch dc.Name {
 		case "title", "language":
 			if dc.Name == "title" && m.Title == "" {
 				m.Title = v
-				controls += ctl
+				cleaned.Add(b.n)
 			}
 			if dc.Name == "language" && m.Language == "" {
 				m.Language = v
-				controls += ctl
+				cleaned.Add(b.n)
 			}
 			continue
 		}
 		switch dc.Name {
 		case "creator", "subject", "description", "publisher", "date", "identifier",
 			"contributor", "rights", "source", "type", "format", "relation", "coverage":
-			controls += ctl // kept
+			cleaned.Add(b.n) // kept
 		}
 		switch dc.Name {
 		case "creator":
@@ -906,16 +948,16 @@ func epubMetadata(p *epub.Package) (gofastcore.Metadata, int) {
 	if v, _ := blocks.Clean(p.Meta["dcterms:modified"]); v != "" {
 		m.Modified = parseDate(v) // a time, not text
 	}
-	if v, ctl := blocks.Clean(p.Meta["generator"]); v != "" {
+	if v, n := blocks.Clean(p.Meta["generator"]); v != "" {
 		m.Application = v
-		controls += ctl
+		cleaned.Add(n)
 	}
 	if p.Version != "" {
-		v, ctl := blocks.Clean(p.Version)
+		v, n := blocks.Clean(p.Version)
 		extra("epub_version", v)
-		controls += ctl
+		cleaned.Add(n)
 	}
-	return m, controls
+	return m, cleaned
 }
 
 func parseDate(s string) time.Time {
@@ -961,23 +1003,27 @@ func markEndnotes(parts []gofastcore.Part, refs []blocks.NoteRef) {
 }
 
 // memberName is a member's name as the document gives it (an image's ID,
-// a link's target): as the archive writes it when it can be a path
-// (gofastcore.PathOK), else cleaned as every library cleans a name
-// (clean.Label), with no control character. A zip's names may hold any.
+// a link's target): the path of the member, as Part.Path has it, so that a
+// link can be followed to its chapter and an image's member opened
+// (gofastcore.PathUnescape). A name that can be no path, one that is not
+// valid UTF-8, is cleaned as every library cleans a name (clean.Label).
 func memberName(name string) string {
-	if gofastcore.PathOK(name) {
-		return name
+	if p := gofastcore.PathEscape(name); gofastcore.PathOK(p) {
+		return p
 	}
 	return clean.Label(name)
 }
 
 // addMember adds the document of an EPUB's member, which stands in the
 // archive as that member (Source.Origin's Loc.Path, its name as the
-// archive writes it); a name PathOK refuses gives no origin, and the
-// document is read all the same.
+// archive writes it, a control character in it escaped:
+// gofastcore.PathEscape); a name that is not valid UTF-8 gives no origin,
+// and the document is read all the same.
 func addMember(doc *gofastcore.Document, c *gofastcore.Document, m *epub.Member) {
-	if c != nil && c.Source.Origin == nil && m != nil && gofastcore.PathOK(m.Name) {
-		c.Source.Origin = &gofastcore.ChildPlace{Loc: gofastcore.Location{Path: m.Name}}
+	if c != nil && c.Source.Origin == nil && m != nil {
+		if p := gofastcore.PathEscape(m.Name); gofastcore.PathOK(p) {
+			c.Source.Origin = &gofastcore.ChildPlace{Loc: gofastcore.Location{Path: p}}
+		}
 	}
 	doc.Children = append(doc.Children, c)
 }

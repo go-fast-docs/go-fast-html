@@ -18,10 +18,10 @@ func cutRows(n int) string {
 	return b.String()
 }
 
-// cutRowCost is what row i of cutRows takes from the text budget: its
-// three cells and their text.
+// cutRowCost is what row i of cutRows takes from the text budget: the
+// row, its three cells and their text.
 func cutRowCost(i int) int {
-	return 3*gofastcore.CellCost + len(fmt.Sprintf("r%d alphabeta %dgamma", i, i))
+	return gofastcore.RowCost + 3*gofastcore.CellCost + len(fmt.Sprintf("r%d alphabeta %dgamma", i, i))
 }
 
 // cutRowsFit is how many rows of cutRows a budget of limit holds after
@@ -237,9 +237,9 @@ func TestTableCutEveryFormat(t *testing.T) {
 		{"epub", extractEPUB(t, chapterEPUB(t, []string{"c1.xhtml", xhtml("One", table)}, "", ""), textLimit(1000)), "the chapter is cut off there; the chapter's name was left out too"},
 		{"mhtml", dataDoc(t, "page.mht", mht, textLimit(1000)), "the body is cut off there"},
 		{"notebook", nbDoc(t, nb(mdCell("a", md.String()), mdCell("b", "after")), textLimit(1000)), "the body is cut off there (1 cell not read)"},
-		{"csv", dataDoc(t, "t.csv", csv.String(), textLimit(1000)), "the sheet is cut off there (28 rows not read)"},
-		{"json", dataDoc(t, "t.json", "["+strings.Join(records, ",\n")+"]", textLimit(1000)), "the body is cut off there (25 lines not read)"},
-		{"yaml", dataDoc(t, "t.yaml", yaml, textLimit(1000)), "the body is cut off there (46 lines not read)"},
+		{"csv", dataDoc(t, "t.csv", csv.String(), textLimit(1000)), "the sheet is cut off there (33 rows not read)"},
+		{"json", dataDoc(t, "t.json", "["+strings.Join(records, ",\n")+"]", textLimit(1000)), "the body is cut off there (32 lines not read)"},
+		{"yaml", dataDoc(t, "t.yaml", yaml, textLimit(1000)), "the body is cut off there (64 lines not read)"},
 	}
 	for _, c := range cases {
 		var p *gofastcore.Part

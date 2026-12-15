@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // corpusDir is the public test corpus: GOFAST_CORPUS, else
@@ -228,7 +229,7 @@ func (c *corpusTally) structured(t *testing.T, set, dir, name, path string, doc 
 		end = l.Offset + l.Length
 		switch b.Kind {
 		case gofastcore.KindCode:
-			n := 0
+			var n clean.Counts
 			if got := cleanCode(src[l.Offset:end], &n); exact && got != b.Text {
 				fail("block %d: its text is not the input at its location", i)
 			}

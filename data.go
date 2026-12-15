@@ -5,11 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/jsonscan"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/yaml"
@@ -17,10 +18,10 @@ import (
 
 // dataLine is one line of a JSON or YAML file.
 type dataLine struct {
-	text       []byte // without its line end, control characters dropped
-	start, end int    // in the decoded text, its line end included
-	blank      bool   // nothing but white space
-	controls   int    // control characters dropped
+	text       []byte       // without its line end, cleaned (dropControls)
+	start, end int          // in the decoded text, its line end included
+	blank      bool         // nothing but white space
+	cleaned    clean.Counts // what cleaning it did
 }
 
 // dataText reads a JSON or YAML file into one part of kind body: by its
@@ -101,7 +102,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 			doc.Metadata.Extra = map[string]string{}
 		}
 		msg, n := cleanMeta(synErr) // the message may quote the input
-		t.controls += n
+		t.cleaned.Add(n)
 		doc.Metadata.Extra[format+".syntax_error"] = msg
 	}
 	if s != nil {
@@ -129,9 +130,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 						" in the file (control characters but tab and line breaks, U+FFFE, U+FFFF), read as the text around them")
 			}
 		}
-		if s.controls > 0 {
-			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(s.controls, "the text"))
-		}
+		warn.Cleaned(part.Warn, s.cleaned, "")
 		if len(part.Blocks) == 0 && !cut && !s.spent {
 			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "no text")
 		}
@@ -146,13 +145,13 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	// last: go-fast does not split text by size. Where the text budget
 	// ends, the block ends, at a line end when one fits.
 	var (
-		text0    []byte // the block's text
-		keep     int    // its length up to the end of the last line with text
-		start    = -1   // where the block begins in decoded
-		end      int    // past the line end of its last line with text
-		controls int    // dropped from the lines read
-		spent    bool   // the text budget ran out
-		pending  int    // controls of the blank lines after the last with text
+		text0   []byte       // the block's text
+		keep    int          // its length up to the end of the last line with text
+		start   = -1         // where the block begins in decoded
+		end     int          // past the line end of its last line with text
+		cleaned clean.Counts // of the lines read
+		spent   bool         // the text budget ran out
+		pending clean.Counts // of the blank lines after the last with text
 	)
 	room := text.Left() - gofastcore.BlockCost
 	for pos, n := 0, 0; pos < len(decoded); n++ {
@@ -163,7 +162,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 		}
 		l, next := dataNextLine(decoded, pos)
 		if start < 0 && l.blank {
-			controls += l.controls // blank lines before the text are in no block
+			cleaned.Add(l.cleaned) // blank lines before the text are in no block
 			pos = next
 			continue
 		}
@@ -174,17 +173,12 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 		if !l.blank && int64(len(text0)+size) > room {
 			spent = true
 			if start < 0 && room > 0 {
-				// Not one line fits: the first is cut at a character
-				// boundary of the input, its controls dropped after.
-				raw := decoded[pos:next]
-				cut := min(int(room), len(raw))
-				for cut > 0 && cut < len(raw) && !utf8.RuneStart(raw[cut]) {
-					cut--
-				}
-				n := 0
-				if t := dropControls(nil, raw[:cut], &n); cut > 0 && len(bytes.TrimSpace(t)) > 0 {
-					text0, keep, start, end = t, len(t), pos, pos+cut
-					controls += n
+				// Not one line fits: the first is cut where the room ends
+				// in its text, at a character boundary.
+				var n clean.Counts
+				if t, read := cleanWithin(nil, decoded[pos:next], int(min(room, math.MaxInt32)), dropControls, &n); len(bytes.TrimSpace(t)) > 0 {
+					text0, keep, start, end = t, len(t), pos, pos+read
+					cleaned.Add(n)
 				}
 			}
 			break
@@ -197,13 +191,14 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 		text0 = append(text0, l.text...)
 		pos = next
 		if l.blank {
-			pending += l.controls
+			pending.Add(l.cleaned)
 			continue
 		}
-		controls += pending + l.controls
-		pending, keep, end = 0, len(text0), next
+		cleaned.Add(pending)
+		cleaned.Add(l.cleaned)
+		pending, keep, end = clean.Counts{}, len(text0), next
 	}
-	controls += pending
+	cleaned.Add(pending)
 	emitted := 0
 	if keep > 0 {
 		text.Take(gofastcore.BlockCost + keep)
@@ -218,9 +213,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			textCutMessage(part.Kind, warn.TableCuts{})+" ("+count(dataLinesFrom(decoded, emitted), "line", "lines")+" not read)")
 	}
-	if controls > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(controls, "the text"))
-	}
+	warn.Cleaned(part.Warn, cleaned, "")
 	if len(part.Blocks) == 0 && !cut && !spent {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "no text")
 	}
@@ -244,38 +237,9 @@ func dataNextLine(b []byte, pos int) (dataLine, int) {
 	case i < len(b):
 		next = i + 1
 	}
-	controls := 0
-	text := dropControls(nil, b[pos:i], &controls)
-	return dataLine{text: text, start: pos, end: next, blank: len(bytes.TrimSpace(text)) == 0, controls: controls}, next
-}
-
-// dropControls appends src to dst without its control characters other
-// than tab: verbatim otherwise, as code is. src is valid UTF-8, a line
-// without its end. The characters dropped are counted in *controls.
-func dropControls(dst, src []byte, controls *int) []byte {
-	from := 0
-	for i := 0; i < len(src); {
-		c := src[i]
-		n := 0
-		switch {
-		case c < 0x20 && c != '\t', c == 0x7F:
-			n = 1
-		case c == 0xC2 && i+1 < len(src) && src[i+1] >= 0x80 && src[i+1] <= 0x9F: // C1 controls
-			n = 2
-		}
-		if n == 0 {
-			i++
-			continue
-		}
-		*controls++
-		dst = append(dst, src[from:i]...)
-		i += n
-		from = i
-	}
-	if from == 0 && dst == nil {
-		return src // nothing dropped: the line as it is
-	}
-	return append(dst, src[from:]...)
+	var cleaned clean.Counts
+	text := dropControls(nil, b[pos:i], &cleaned)
+	return dataLine{text: text, start: pos, end: next, blank: len(bytes.TrimSpace(text)) == 0, cleaned: cleaned}, next
 }
 
 // dataLinesFrom counts the lines of b from pos to the end: every line,

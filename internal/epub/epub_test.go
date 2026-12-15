@@ -47,7 +47,7 @@ func TestNCXAndNav(t *testing.T) {
 	ncx, _ := NCX("OPS/toc.ncx", []byte(`<ncx><navMap><navPoint><navLabel><text>A</text></navLabel><content src="a.html"/>
 <navPoint><navLabel><text>B</text></navLabel><content src="sub/b.html#f"/></navPoint></navPoint>
 <navPoint><navLabel><text>C</text></navLabel></navPoint></navMap></ncx>`))
-	want := []Entry{{"A", 1, "OPS/a.html"}, {"B", 2, "OPS/sub/b.html"}, {"C", 1, ""}}
+	want := []Entry{{Title: "A", Level: 1, Path: "OPS/a.html"}, {Title: "B", Level: 2, Path: "OPS/sub/b.html"}, {Title: "C", Level: 1}}
 	if len(ncx) != 3 || ncx[0] != want[0] || ncx[1] != want[1] || ncx[2] != want[2] {
 		t.Errorf("NCX %+v", ncx)
 	}

@@ -8,9 +8,10 @@ import (
 )
 
 // Members whose names hold a control character (U+0080 here, U+0000 in
-// the next) are read, and give no place: no Part.Path for a chapter, no
-// Source.Origin for an embedded file, and an embedded file's name
-// without it. go-fast-core's Validate allows no control character.
+// the next) are read, and a chapter's Part.Path, the name of one with no
+// title and an embedded file's Source.Origin have the character escaped
+// (gofastcore.PathEscape), which PathUnescape gives back. (They gave no
+// path.) go-fast-core's Validate allows no control character.
 func TestEPUBControlInNames(t *testing.T) {
 	for _, ctl := range []string{"\u0080", "\x00"} {
 		esc := map[string]string{"\u0080": "%C2%80", "\x00": "%00"}[ctl]
@@ -28,17 +29,15 @@ func TestEPUBControlInNames(t *testing.T) {
 			for _, bl := range p.Blocks {
 				found = found || bl.Text == "Chapter text."
 			}
-			if strings.ContainsRune(p.Path, []rune(ctl)[0]) {
-				t.Errorf("%q: part path %q", ctl, p.Path)
+			if want := "OEBPS/ch" + esc + "1.xhtml"; p.Kind == gofastcore.PartChapter && (p.Path != want || gofastcore.PathUnescape(p.Path) != "OEBPS/ch"+ctl+"1.xhtml") {
+				t.Errorf("%q: part path %q, want %q", ctl, p.Path, want)
 			}
 		}
 		if !found {
 			t.Errorf("%q: the chapter is not read: %+v", ctl, doc.Parts)
 		}
-		for _, c := range doc.Children {
-			if c.Source.Origin != nil && c.Source.Origin.Loc.Path != "" {
-				t.Errorf("%q: child place %q", ctl, c.Source.Origin.Loc.Path)
-			}
+		if len(doc.Children) != 1 || doc.Children[0].Source.Origin == nil || doc.Children[0].Source.Origin.Loc.Path != "OEBPS/data"+esc+".pdf" {
+			t.Errorf("%q: children %+v", ctl, doc.Children)
 		}
 	}
 }
@@ -46,9 +45,9 @@ func TestEPUBControlInNames(t *testing.T) {
 // TestEPUBControlInMembers: names taken from an EPUB's members (images a
 // chapter shows, images no chapter shows, the targets of links, the
 // manifest's media types) put no control character into the document:
-// a name that is no path (gofastcore.PathOK) is cleaned as every library
-// cleans a name (clean.Label), and a link's fragment, percent-decoded,
-// loses its control characters as an element's id does as Loc.Anchor.
+// a member is named by its path, escaped (gofastcore.PathEscape), and a
+// link's fragment, percent-decoded, is cleaned as an element's id is as
+// Loc.Anchor, U+0085 read as an ellipsis.
 // FuzzEPUB has this input as a seed.
 func TestEPUBControlInMembers(t *testing.T) {
 	b := controlMembersEPUB(t)
@@ -74,25 +73,25 @@ func TestEPUBControlInMembers(t *testing.T) {
 	for _, c := range doc.Children {
 		mimes = append(mimes, c.Source.MIME)
 	}
-	wantIDs := []string{"chapter OEBPS/q .png ", "stored OEBPS/p .png OEBPS/p .png", "stored OEBPS/r.png OEBPS/r.png"}
+	wantIDs := []string{"chapter OEBPS/q%C2%85.png ", "stored OEBPS/p%C2%85.png OEBPS/p%C2%85.png", "stored OEBPS/r.png OEBPS/r.png"}
 	if strings.Join(ids, "|") != strings.Join(wantIDs, "|") {
 		t.Errorf("images %q, want %q", ids, wantIDs)
 	}
 	// The link to the member, to the chapter's own id (#a%C2%85b: the
-	// id a\u0085b is the anchor ab), and one outside the archive as
+	// id a\u0085b is the anchor a\u2026b), and one outside the archive as
 	// written.
-	wantHrefs := []string{"OEBPS/q .png", "OEBPS/c1.xhtml#ab", "http://x/%C2%85"}
+	wantHrefs := []string{"OEBPS/q%C2%85.png", "OEBPS/c1.xhtml#a\u2026b", "http://x/%C2%85"}
 	if strings.Join(hrefs, "|") != strings.Join(wantHrefs, "|") {
 		t.Errorf("hrefs %q, want %q", hrefs, wantHrefs)
 	}
-	wantMIMEs := []string{"image/png", "image/png", "image/p ng", "text/pl ain"}
+	wantMIMEs := []string{"image/png", "image/png", "image/p\u2026ng", "text/pl\u2026ain"}
 	if strings.Join(mimes, "|") != strings.Join(wantMIMEs, "|") {
 		t.Errorf("media types %q, want %q", mimes, wantMIMEs)
 	}
 	for _, p := range doc.Parts {
 		for _, bl := range p.Blocks {
-			if bl.Text == "t" && bl.Loc.Anchor != "ab" {
-				t.Errorf("anchor %q, want ab", bl.Loc.Anchor)
+			if bl.Text == "t" && bl.Loc.Anchor != "a\u2026b" {
+				t.Errorf("anchor %q, want a\u2026b", bl.Loc.Anchor)
 			}
 		}
 	}

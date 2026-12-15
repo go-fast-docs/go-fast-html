@@ -38,7 +38,7 @@ func TestControlsCounted(t *testing.T) {
 			"3 control characters with no meaning as text were removed from the text", ""},
 		// CommonMark replaces NUL with U+FFFD: only ESC is removed.
 		{"a.md", "# He\x00ad\r\n\r\npara\x1bgraph\f\n", "1 control character with no meaning as text was removed from the text", ""},
-		{"a.txt", "a\x00b\tc\r\n\x0bd\fe\u0085f", "3 control characters with no meaning as text were removed from the text", ""},
+		{"a.txt", "a\x00b\tc\r\n\x0bd\fe\x7ff", "3 control characters with no meaning as text were removed from the text", ""},
 		{"a.csv", "a,b\x00\r\n\"c\x01\r\nx\",d\n", "2 control characters with no meaning as text were removed from the fields", ""},
 		{"a.json", "{\"a\":\r\n \"\x00\x1b\"}\f\n", "3 control characters with no meaning as text were removed from the text", ""},
 		{"a.ipynb", `{"nbformat":4,"nbformat_minor":5,"metadata":{"title":"T\u0001"},"cells":[{"cell_type":"markdown","id":"a","metadata":{},"source":"x\u001by"}]}`,

@@ -151,7 +151,7 @@ func TestCSVQuoting(t *testing.T) {
 		{"after closing quote, quote", "\"ab\"\"\"c\"d,e\n", [][]string{{"ab\"c\"d", "e"}}, 1},
 		{"unclosed", "a,b\n\"c,d\ne,f\n", [][]string{{"a", "b"}, {"c,d\ne,f\n", ""}}, 1},
 		{"formula", "=SUM(A1:A2),=cmd|' /C calc'!A0\n", [][]string{{"=SUM(A1:A2)", "=cmd|' /C calc'!A0"}}, 0},
-		{"controls and ligatures", "a\x00b,\"\x1b[31m\u0085x\"," + zwsp + "\xef\xac\x81\xef\xac\x86\t\n", [][]string{{"ab", "[31mx", zwsp + "fist\t"}}, 0},
+		{"controls and ligatures", "a\x00b,\"\x1b[31m\u0085x\"," + zwsp + "\xef\xac\x81\xef\xac\x86\t\n", [][]string{{"ab", "[31m\u2026x", zwsp + "fist\t"}}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			doc := csvDoc(t, &Extractor{Format: "csv", Delimiter: ','}, "", c.src, nil)
@@ -309,9 +309,9 @@ func TestCSVBounds(t *testing.T) {
 		t.Errorf("columns: %d rows", len(rows))
 	}
 
-	// The text budget: rows of 2 cells of 1 byte cost 34 bytes each.
+	// The text budget: rows of 2 cells of 1 byte cost RowCost and 34 bytes each.
 	src := strings.Repeat("a,b\n", 100)
-	doc = csvDoc(t, &Extractor{Format: "csv"}, "", src, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: gofastcore.BlockCost + 34*10}})
+	doc = csvDoc(t, &Extractor{Format: "csv"}, "", src, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: gofastcore.BlockCost + (gofastcore.RowCost+34)*10}})
 	w = csvWarnings(doc, gofastcore.WarnLimitExceeded)
 	if want := "the limit on text (Limits.MaxTextBytes) was reached; the table is cut off after its row 10; the sheet is cut off there (90 rows not read)"; len(w) != 1 || w[0] != want {
 		t.Errorf("budget: %q", w)
@@ -425,14 +425,15 @@ func TestCSVControlOnly(t *testing.T) {
 	if rows := csvRows(t, doc); !reflect.DeepEqual(rows, [][]string{{"a", "b"}, {"1", "2"}}) {
 		t.Errorf("last row: %q", rows)
 	}
-	// A file of control characters only has no text; a C1 control is two
-	// bytes. A tab, kept, is text.
+	// A file of control characters only has no text. A tab, kept, is
+	// text, and so is a code point from U+0080 to U+009F, a character of
+	// windows-1252.
 	for _, c := range []struct {
 		src  string
 		text bool
 	}{
 		{"\x01,\x02\n\x7f\n", false},
-		{"\u0085,\u009f\x1f\n", false},
+		{"\u0085,\u009f\x1f\n", true},
 		{"\"\x01\t\"\n", true},
 		{"\x01\xc2\xa0\n", true}, // U+00A0
 	} {
@@ -442,9 +443,9 @@ func TestCSVControlOnly(t *testing.T) {
 			t.Errorf("%q: %d blocks, %d part.no_text", c.src, blocks, noText)
 		}
 	}
-	// A C1 control split by the first byte of a delimiter of two bytes
-	// (U+00A6 is 0xC2 0xA6) is still no text.
-	doc = csvDoc(t, &Extractor{Format: "csv", Delimiter: 0xA6}, "", "\xc2\x85\xc2\xa6\x01\n", nil)
+	// Control characters around a delimiter of two bytes (U+00A6 is
+	// 0xC2 0xA6) are no text.
+	doc = csvDoc(t, &Extractor{Format: "csv", Delimiter: 0xA6}, "", "\x7f\xc2\xa6\x01\n", nil)
 	if len(doc.Parts[0].Blocks) != 0 {
 		t.Errorf("two-byte delimiter: %+v", doc.Parts[0].Blocks)
 	}

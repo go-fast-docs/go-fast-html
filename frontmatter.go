@@ -13,7 +13,9 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/yaml"
 )
 
@@ -350,7 +352,7 @@ func looseFrontMatter(content []byte) (values []fmValue, cut, ok bool) {
 		end, next := lineAt(content, pos)
 		line := string(content[pos:end])
 		pos = next
-		t := strings.TrimSpace(line)
+		t := clean.TrimSpace(line)
 		switch {
 		case t == "" || t[0] == '#':
 			continue
@@ -359,7 +361,7 @@ func looseFrontMatter(content []byte) (values []fmValue, cut, ok bool) {
 				return nil, false, false
 			}
 			if it, ok := strings.CutPrefix(t, "- "); ok || t == "-" {
-				item(strings.TrimSpace(it))
+				item(clean.TrimSpace(it))
 				cur.list = true
 			} else if len(cur.items) > 0 && !cur.list {
 				more = append(more, t)
@@ -375,7 +377,7 @@ func looseFrontMatter(content []byte) (values []fmValue, cut, ok bool) {
 		}
 		flush()
 		cur = &fmValue{path: line[:colon]}
-		if v := strings.TrimSpace(line[colon+1:]); v != "" {
+		if v := clean.TrimSpace(line[colon+1:]); v != "" {
 			item(v)
 		}
 	}
@@ -411,7 +413,7 @@ func tomlFrontMatter(content []byte) (values []fmValue, cut bool, notTOML int) {
 	inArray := false // under an array of tables: not read into the metadata
 	for pos := 0; pos < len(content); {
 		end, next := lineAt(content, pos)
-		line := strings.TrimSpace(string(content[pos:end]))
+		line := clean.TrimSpace(string(content[pos:end]))
 		pos = next
 		switch {
 		case line == "" || line[0] == '#':
@@ -422,7 +424,7 @@ func tomlFrontMatter(content []byte) (values []fmValue, cut bool, notTOML int) {
 		case line[0] == '[':
 			table, inArray = "", false
 			if i := strings.IndexByte(line, ']'); i > 0 {
-				table = strings.TrimSpace(line[1:i])
+				table = clean.TrimSpace(line[1:i])
 			}
 			continue
 		case inArray:
@@ -432,11 +434,11 @@ func tomlFrontMatter(content []byte) (values []fmValue, cut bool, notTOML int) {
 		if eq <= 0 {
 			continue
 		}
-		key := strings.Trim(strings.TrimSpace(line[:eq]), `"'`)
+		key := strings.Trim(clean.TrimSpace(line[:eq]), `"'`)
 		if table != "" {
 			key = table + "." + key
 		}
-		items, list, ok, bad := tomlValue(strings.TrimSpace(line[eq+1:]))
+		items, list, ok, bad := tomlValue(clean.TrimSpace(line[eq+1:]))
 		if !ok {
 			continue
 		}
@@ -456,13 +458,13 @@ func tomlFrontMatter(content []byte) (values []fmValue, cut bool, notTOML int) {
 // not TOML strings (tomlScalar).
 func tomlValue(v string) (items []string, list, ok bool, bad int) {
 	if strings.HasPrefix(v, "[") {
-		if !strings.HasSuffix(strings.TrimSpace(stripTOMLComment(v)), "]") {
+		if !strings.HasSuffix(clean.TrimSpace(stripTOMLComment(v)), "]") {
 			return nil, false, false, 0
 		}
-		inner := strings.TrimSpace(stripTOMLComment(v))
+		inner := clean.TrimSpace(stripTOMLComment(v))
 		inner = inner[1 : len(inner)-1]
 		for _, part := range splitTOMLArray(inner) {
-			if part = strings.TrimSpace(part); part == "" {
+			if part = clean.TrimSpace(part); part == "" {
 				continue
 			}
 			s, ok, asWritten := tomlScalar(part)
@@ -490,7 +492,7 @@ func tomlValue(v string) (items []string, list, ok bool, bad int) {
 // ("...") that is not a TOML string (tomlBasic) is read as written
 // between its quotes, and asWritten says so.
 func tomlScalar(v string) (s string, ok, asWritten bool) {
-	v = strings.TrimSpace(v)
+	v = clean.TrimSpace(v)
 	switch {
 	case len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' && !strings.HasPrefix(v, `"""`):
 		if s, ok := tomlBasic(v[1 : len(v)-1]); ok {
@@ -584,7 +586,7 @@ func stripTOMLComment(v string) string {
 		case c == '"' || c == '\'':
 			quote = c
 		case c == '#':
-			return strings.TrimSpace(v[:i])
+			return clean.TrimSpace(v[:i])
 		}
 	}
 	return v
@@ -625,8 +627,9 @@ func splitTOMLArray(v string) []string {
 //
 // It returns the values cut at MaxMetaValue or left out for a key path
 // longer than maxFrontMatterKey, and the authors and keywords left out
-// past blocks.MaxMetaList.
-func applyFrontMatter(md *gofastcore.Metadata, fm frontMatter, ctl *int) (cut, listLeft int) {
+// past blocks.MaxMetaList. What cleaning did to the values given is added
+// to *cleaned.
+func applyFrontMatter(md *gofastcore.Metadata, fm frontMatter, cleaned *clean.Counts) (cut, listLeft int) {
 	extra := func(k, v string) {
 		if md.Extra == nil {
 			md.Extra = map[string]string{}
@@ -653,11 +656,12 @@ func applyFrontMatter(md *gofastcore.Metadata, fm frontMatter, ctl *int) (cut, l
 		all := make([]string, 0, len(v.items))
 		items := make([]string, 0, len(v.items))
 		for i, it := range v.items {
-			s, c := cleanMeta(it)
-			*ctl += c
+			s, n := cleanMeta(it)
 			if len(s) > MaxMetaValue {
 				s, cut = cutUTF8(s, MaxMetaValue), cut+1
+				n = warn.Given(it, n, len(s), cleanMeta)
 			}
+			cleaned.Add(n)
 			all = append(all, s)
 			if s != "" && (v.nulls == nil || !v.nulls[i]) {
 				items = append(items, s)
@@ -715,8 +719,8 @@ func applyFrontMatter(md *gofastcore.Metadata, fm frontMatter, ctl *int) (cut, l
 			cut++ // a key path that long is left out
 			continue
 		}
-		key, c := cleanMeta(v.path)
-		*ctl += c
+		key, n := cleanMeta(v.path)
+		cleaned.Add(n)
 		if len(all) > len(items) {
 			one = join(all)
 		}
@@ -757,22 +761,11 @@ func frontMatterDate(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// cleanMeta drops a metadata value's control characters other than tab
-// and line feed, writes its ligatures as letters, and trims it; it
-// returns the count dropped.
-func cleanMeta(s string) (string, int) {
-	n := 0
-	s = gofastcore.ExpandLigatures(s)
-	if hasControl(s) {
-		var b []byte
-		for i, line := range strings.Split(s, "\n") {
-			if i > 0 {
-				b = append(b, '\n')
-			}
-			b = dropControls(b, []byte(line), &n)
-		}
-		s = string(b)
-	}
+// cleanMeta cleans a metadata value as a cell's text is (cleanCell), and
+// trims it; it returns the counts of what that did.
+func cleanMeta(s string) (string, clean.Counts) {
+	var n clean.Counts
+	s = cleanCell(s, &n)
 	return strings.TrimSpace(s), n
 }
 
@@ -781,10 +774,11 @@ func cleanMeta(s string) (string, int) {
 func cutUTF8(s string, n int) string { return strings.TrimSpace(charset.CutUTF8(s, n)) }
 
 // frontMatterBlock makes the code block of the front matter in src
-// (decoded text; source maps its offsets to the input's).
-func frontMatterBlock(src []byte, fm frontMatter, source func(int) int64, controls *int) gofastcore.Block {
+// (decoded text; source maps its offsets to the input's). What cleaning
+// did to its text is added to *cleaned.
+func frontMatterBlock(src []byte, fm frontMatter, source func(int) int64, cleaned *clean.Counts) gofastcore.Block {
 	off := source(fm.start)
-	return gofastcore.Block{Kind: gofastcore.KindCode, Text: cleanCode(src[fm.cstart:fm.cend], controls),
+	return gofastcore.Block{Kind: gofastcore.KindCode, Text: cleanCode(src[fm.cstart:fm.cend], cleaned),
 		Language: fm.lang, Attrs: map[string]string{AttrFrontMatter: fm.lang},
 		Loc: gofastcore.Location{Offset: off, Length: source(fm.end) - off}}
 }

@@ -34,11 +34,11 @@ func TestTableCutsMessage(t *testing.T) {
 	}
 }
 
-// A table read whole has taken BlockCost and CellCost for each cell of
-// its grid, whatever the widths of its rows; a row there is no room for
+// A table read whole has taken BlockCost, RowCost for each row and
+// CellCost for each cell of its grid, whatever the widths of its rows; a row there is no room for
 // spends the budget and is not counted.
 func TestRowFit(t *testing.T) {
-	const limit = gofastcore.BlockCost + 3*4*gofastcore.CellCost
+	const limit = gofastcore.BlockCost + 3*gofastcore.RowCost + 3*4*gofastcore.CellCost
 	_, budget := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: limit})
 	fit := RowFit{Budget: budget}
 	for i, width := range []int{2, 4, 1} {
