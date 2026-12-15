@@ -19,7 +19,7 @@ import (
 // leaves (dom.Options.Room) or, with whole, made of all of the page.
 func walkRoom(t *testing.T, page string, limit int64, spans, whole bool) (*Result, int64, bool) {
 	t.Helper()
-	ctx, text := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: limit})
+	ctx, text := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: limit}, 0)
 	defer text.Close()
 	opt := dom.Options{Links: spans}
 	if left := text.Left(); !whole {

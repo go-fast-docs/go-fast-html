@@ -461,7 +461,7 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		return nil, fmt.Errorf("gofasthtml: a document has one part: %w", gofastcore.ErrNoPartsSelected)
 	}
 
-	ctx, text := gofastcore.WithTextBudget(ctx, opts.Limits)
+	ctx, text := gofastcore.WithTextBudgetFor(ctx, opts.Limits, size)
 	defer text.Close()
 	ctx, decode := gofastcore.WithDecodeBudget(ctx, opts.Limits, DefaultMaxDecodedBytes)
 	defer decode.Close()

@@ -39,7 +39,7 @@ func TestTableCutsMessage(t *testing.T) {
 // spends the budget and is not counted.
 func TestRowFit(t *testing.T) {
 	const limit = gofastcore.BlockCost + 3*gofastcore.RowCost + 3*4*gofastcore.CellCost
-	_, budget := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: limit})
+	_, budget := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: limit}, 0)
 	fit := RowFit{Budget: budget}
 	for i, width := range []int{2, 4, 1} {
 		if !fit.Add(width, width) {

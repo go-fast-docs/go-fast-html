@@ -129,7 +129,7 @@ func TestOrder(t *testing.T) {
 }
 
 func TestBudget(t *testing.T) {
-	_, budget := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: 2 * (gofastcore.BlockCost + 1)})
+	_, budget := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: 2 * (gofastcore.BlockCost + 1)}, 0)
 	r := walk(t, "<p>a<p>b<p>c<p>d", Config{Budget: budget})
 	if !r.Cut || len(r.Blocks) != 2 {
 		t.Errorf("cut %v, %d blocks", r.Cut, len(r.Blocks))
