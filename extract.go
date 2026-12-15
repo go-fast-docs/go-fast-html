@@ -360,6 +360,10 @@ func (e *Extractor) ExtractFile(ctx context.Context, path string, opts *gofastco
 // has no chapter read, since any may be encrypted. Any input that can be
 // read is a document of its format: tag soup is recovered from the way
 // browsers recover from it.
+//
+// When Extract fails because r could not be read, errors.Is finds both
+// ErrMalformed and r's own error; when ctx is done, the error is the
+// context's.
 func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts *gofastcore.Options) (*gofastcore.Document, error) {
 	doc, err := e.extract(ctx, r, size, opts)
 	if doc != nil {
@@ -420,10 +424,13 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		src = inputBuffer(size)
 		if n, err := r.ReadAt(src, 0); n < len(src) {
 			releaseInput(src)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if err == nil || errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
-			return nil, fmt.Errorf("gofasthtml: reading input: %v: %w", err, gofastcore.ErrMalformed)
+			return nil, fmt.Errorf("gofasthtml: reading input: %w: %w", err, gofastcore.ErrMalformed)
 		}
 	}
 

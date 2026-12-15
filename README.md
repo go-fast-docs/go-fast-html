@@ -275,6 +275,10 @@ A code is raised once on a part, or once on the document, as core's README says:
 | `child.unsupported` | warning | EPUB or MHTML, on a child: `Options.Child` returned `ErrUnsupported` (the command's does for formats other than HTML, Markdown, text and EPUB) |
 | `child.failed` | error | EPUB or MHTML, on a child: `Options.Child` returned any other error |
 
+## Errors
+
+The errors are listed at `Extractor.Extract`. When `Extract` fails because its input could not be read, `errors.Is` finds both `ErrMalformed` and the reader's own error; when the context is done, the error is the context's.
+
 ## Limits
 
 | Limit | Default | |
