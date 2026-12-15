@@ -461,7 +461,7 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		return nil, fmt.Errorf("gofasthtml: a document has one part: %w", gofastcore.ErrNoPartsSelected)
 	}
 
-	ctx, text := gofastcore.WithTextBudget(ctx, opts.Limits)
+	ctx, text := gofastcore.WithTextBudgetFor(ctx, opts.Limits, size)
 	defer text.Close()
 	ctx, decode := gofastcore.WithDecodeBudget(ctx, opts.Limits, DefaultMaxDecodedBytes)
 	defer decode.Close()
@@ -478,7 +478,11 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		return e.mhtml(ctx, doc, src, opts, text, decode)
 	}
 	if format == "ipynb" {
-		return e.notebook(ctx, doc, src, opts, text, decode)
+		doc, err := e.notebook(ctx, doc, src, opts, text, decode)
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // what it did not decode since is not there
+		}
+		return doc, err
 	}
 	if format == "json" || format == "yaml" {
 		return e.dataText(ctx, doc, src, format, opts, text, decode)

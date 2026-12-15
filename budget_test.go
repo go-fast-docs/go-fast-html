@@ -105,7 +105,7 @@ func TestDecodeBudget(t *testing.T) {
 
 func TestChildBudget(t *testing.T) {
 	// A budget passed down from a parent document bounds this one.
-	ctx, parent := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: 1000})
+	ctx, parent := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: 1000}, 0)
 	defer parent.Close()
 	src := strings.Repeat("<p>text</p>", 100)
 	doc, err := Extract(ctx, strings.NewReader(src), int64(len(src)), nil)

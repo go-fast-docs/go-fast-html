@@ -36,6 +36,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
@@ -80,7 +81,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		maxDepth = flags.Int("max-depth", 0, "how deeply elements may nest (0: the default, 512)")
 		maxInput = flags.Int64("max-input-bytes", 0, "size of a file read (0: the default, 256 MiB; -1: no limit)")
 		maxBytes = flags.Int64("max-decoded-bytes", 0, "bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)")
-		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)")
+		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)")
+		timeout  = flags.Duration("timeout", defaultTimeout, timeoutHelp)
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
 	)
@@ -128,6 +130,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return fail("-delimiter wants one character other than a quote or a line end, not %q", *delim)
 		}
 		delimiter = r
+	}
+	if *timeout < 0 {
+		return fail("-timeout wants 0 (no limit) or more, not %v", *timeout)
 	}
 	opts := gofastcore.Options{Spans: *spans}
 	opts.Limits.MaxInputBytes, opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxInput, *maxBytes, *maxText
@@ -245,7 +250,6 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(inputs) == 1 {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
-	var buf []byte // see jsonBufferLimit
 
 	written := 0
 	for _, path := range inputs {
@@ -258,10 +262,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		var err error
 		if path == "-" {
 			o.Name = ""
-			doc, err = readStdin(ctx, extractor, stdin, &o)
+			doc, err = readStdin(ctx, extractor, stdin, &o, *timeout)
 		} else {
 			o.Name = filepath.Base(path)
-			doc, err = extractor.ExtractFile(ctx, path, &o)
+			fctx, timed := startFile(ctx, *timeout)
+			doc, err = extractor.ExtractFile(fctx, path, &o)
+			err = timed(err)
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", path, err)
@@ -269,7 +275,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			continue
 		}
 		if !*quiet {
-			if note := doc.Remarks(); note != "" {
+			if note := doc.Remarks("-max-depth=Extractor.MaxDepth", "-max-decoded-bytes", "-max-text-bytes"); note != "" {
 				fmt.Fprintf(stderr, "%s: %s\n", path, note)
 			}
 		}
@@ -289,13 +295,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 				if len(docs) > 1 {
 					o = nil // one line per document
 				}
-				buf, err = d.AppendJSON(buf[:0], o)
-				if err == nil {
-					buf = append(buf, '\n')
-					_, err = w.Write(buf)
-				}
-				if cap(buf) > jsonBufferLimit {
-					buf = nil
+				if err = d.WriteJSON(w, o); err == nil {
+					err = w.WriteByte('\n')
 				}
 			case "markdown":
 				if i > 0 {
@@ -338,7 +339,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 // readStdin reads standard input, up to the input limit, and extracts it.
-func readStdin(ctx context.Context, e *gofasthtml.Extractor, stdin io.Reader, o *gofastcore.Options) (*gofastcore.Document, error) {
+// The clock of timeout starts once standard input has ended: the wait for
+// whatever writes it is not the document's.
+func readStdin(ctx context.Context, e *gofasthtml.Extractor, stdin io.Reader, o *gofastcore.Options, timeout time.Duration) (*gofastcore.Document, error) {
 	limit := gofastcore.ResolveLimit(o.Limits.MaxInputBytes, gofasthtml.DefaultMaxInputBytes)
 	if limit < 1<<62 {
 		limit++
@@ -347,15 +350,10 @@ func readStdin(ctx context.Context, e *gofasthtml.Extractor, stdin io.Reader, o 
 	if err != nil {
 		return nil, err
 	}
-	return e.Extract(ctx, bytes.NewReader(b), int64(len(b)), o)
+	fctx, timed := startFile(ctx, timeout)
+	doc, err := e.Extract(fctx, bytes.NewReader(b), int64(len(b)), o)
+	return doc, timed(err)
 }
-
-// jsonBufferLimit is the largest JSON buffer kept from one document to
-// the next. Each goroutine that writes JSON appends a document's JSON to a
-// buffer of its own, reused for every document it writes; a buffer larger
-// than this after a document is dropped, so that one huge document does
-// not hold its memory for the rest of the run.
-const jsonBufferLimit = 64 << 20 // 64 MiB
 
 // moduleVersion is the version this command was built from.
 func moduleVersion() string {
