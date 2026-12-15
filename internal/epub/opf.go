@@ -51,6 +51,7 @@ type SpineItem struct {
 // DC is one Dublin Core element of the metadata.
 type DC struct {
 	Name, Value, ID string
+	Cut             bool // the value was longer than MaxMeta
 }
 
 // Package is what the package document says.
@@ -107,7 +108,7 @@ func (a *Archive) readXML(name string, budget *gofastcore.DecodeBudget) ([]byte,
 // query. It reports false for an address with a scheme or one that leaves
 // the archive.
 func Resolve(base, ref string) (string, bool) {
-	ref = strings.TrimSpace(ref)
+	ref = clean.TrimSpace(ref)
 	if i := strings.IndexAny(ref, "#?"); i >= 0 {
 		ref = ref[:i]
 	}
@@ -294,7 +295,7 @@ func parsePackage(opfPath string, b []byte) (*Package, *xmlReader) {
 				}
 			case "itemref":
 				if len(p.Spine) < MaxItems {
-					p.Spine = append(p.Spine, SpineItem{IDRef: attr(t, "idref"), Linear: !strings.EqualFold(strings.TrimSpace(attr(t, "linear")), "no")})
+					p.Spine = append(p.Spine, SpineItem{IDRef: attr(t, "idref"), Linear: !strings.EqualFold(clean.TrimSpace(attr(t, "linear")), "no")})
 				} else {
 					p.SpineLeftOut++
 				}
@@ -320,7 +321,7 @@ func parsePackage(opfPath string, b []byte) (*Package, *xmlReader) {
 				p.Meta[attr(cur, "property")] = string(text)
 			case inMeta && (t.Name.Space == dcNS || t.Name.Space == "dc" || t.Name.Space == "") && cur.Name.Local == t.Name.Local && t.Name.Local != "meta":
 				if len(p.DC) < MaxDC {
-					p.DC = append(p.DC, DC{Name: t.Name.Local, Value: string(text), ID: attr(cur, "id")})
+					p.DC = append(p.DC, DC{Name: t.Name.Local, Value: string(text), ID: attr(cur, "id"), Cut: textCut})
 					if textCut {
 						p.MetaCut++
 					}

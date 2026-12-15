@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"strings"
 
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/xmldecl"
 )
@@ -16,6 +17,8 @@ type Entry struct {
 	// Path is the member the entry points to, without its fragment;
 	// empty when it points nowhere in the archive.
 	Path string
+	// TitleCut says that the title was longer than MaxTitle, cut there.
+	TitleCut bool
 }
 
 // Bounds of a table of contents.
@@ -66,7 +69,7 @@ type Navigation struct {
 
 // fragment returns the fragment of an address, "" for none.
 func fragment(ref string) string {
-	_, f, _ := strings.Cut(strings.TrimSpace(ref), "#")
+	_, f, _ := strings.Cut(clean.TrimSpace(ref), "#")
 	return f
 }
 
@@ -154,7 +157,7 @@ func ReadNCX(ncxPath string, b []byte) (nv Navigation) {
 					e := &(*out)[open[len(open)-1]]
 					if e.Title == "" {
 						e.Title = string(text)
-						if textCut {
+						if e.TitleCut = textCut; textCut {
 							cut.Titles++
 						}
 					}
@@ -200,7 +203,7 @@ func ReadNav(ctx context.Context, navPath string, b []byte) Navigation {
 				return false
 			}
 			v, _ := n.Attr("epub:type")
-			for _, f := range strings.Fields(v) {
+			for _, f := range clean.Fields(v) {
 				if f == typ {
 					return true
 				}
@@ -279,9 +282,8 @@ func toc(nav *dom.Node, navPath string) ([]Entry, Cut) {
 				switch {
 				case c.Type != dom.ElementNode:
 				case (c.Name == "a" || c.Name == "span") && e.Title == "":
-					var titleCut bool
-					e.Title, titleCut = text(c)
-					if titleCut {
+					e.Title, e.TitleCut = text(c)
+					if e.TitleCut {
 						cut.Titles++
 					}
 					if href, ok := c.Attr("href"); ok {

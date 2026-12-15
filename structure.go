@@ -5,9 +5,11 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
@@ -177,13 +179,21 @@ type dRun struct {
 	start int
 	end   int // the end of the last row
 	// cost is what the table would take from the text budget, block
-	// and header included; controls counts the control characters its
-	// cells lost, counted when the table is made.
-	cost     int
-	controls int
+	// and header included.
+	cost int
+	// cleaned is what cleaning did to the cells of the rows where it did
+	// something, counted when the table is made, of the rows it has.
+	cleaned []rowCleaned
 	// slab holds the values of the rows, a chunk at a time rather than a
 	// row at a time; vals are slices of it.
 	slab []dVal
+}
+
+// rowCleaned is what cleaning did to the cells of the row-th record of a
+// run.
+type rowCleaned struct {
+	row int
+	n   clean.Counts
 }
 
 // takeVals returns room for n values of a row, from the slab: a new
@@ -237,8 +247,9 @@ type dSplitter struct {
 	spent        bool
 	// cuts names the table the text budget ended in, when it keeps rows
 	// (table).
-	cuts     warn.TableCuts
-	controls int
+	cuts warn.TableCuts
+	// cleaned is what cleaning did to the text given.
+	cleaned clean.Counts
 	// doc is the number of the YAML document being read, in a file of
 	// several; empty otherwise.
 	doc string
@@ -758,13 +769,15 @@ func (s *dSplitter) block(start, end int, anchor, pathEnd string) {
 // yet: the path and the text are made one string.
 func (s *dSplitter) blockAt(start, end int, anchor string, anchorB []byte, pathEnd string) {
 	var text string
+	var cleaned clean.Counts // counted where the text is given
 	if len(anchorB) > 0 {
-		all := cleanCodeAfter(anchorB, s.src[start:end], &s.controls)
+		all := cleanCodeAfter(anchorB, s.src[start:end], &cleaned)
 		anchor, text = all[:len(anchorB)], all[len(anchorB):]
 	} else {
-		text = s.clean(s.src[start:end])
+		text = cleanCode(s.src[start:end], &cleaned)
 	}
 	if strings.TrimSpace(text) == "" {
+		s.cleaned.Add(cleaned)
 		s.lastEnd = end // nothing but control characters and white space
 		return
 	}
@@ -778,8 +791,9 @@ func (s *dSplitter) blockAt(start, end int, anchor string, anchorB []byte, pathE
 			return
 		}
 		// The cut is found in the text, and its place in the input
-		// from it: the text's line ends are "\n" and its control
-		// characters are gone, the input's are as written.
+		// from it: the text's line ends are "\n", its control
+		// characters are gone and its code points from U+0080 to U+009F
+		// are windows-1252 characters, the input's are as written.
 		cut := room
 		for cut > 0 && text[cut]&0xC0 == 0x80 {
 			cut--
@@ -789,6 +803,10 @@ func (s *dSplitter) blockAt(start, end int, anchor string, anchorB []byte, pathE
 		}
 		end = start + codeLen(s.src[start:end], cut)
 		text = strings.TrimRight(text[:cut], "\n")
+		if cleaned != (clean.Counts{}) {
+			cleaned = clean.Counts{} // of the part given
+			cleanCode(s.src[start:end], &cleaned)
+		}
 		s.text.Take(gofastcore.BlockCost + len(text))
 		s.text.Exhaust()
 		if strings.TrimSpace(text) == "" {
@@ -797,6 +815,7 @@ func (s *dSplitter) blockAt(start, end int, anchor string, anchorB []byte, pathE
 	} else {
 		s.text.Take(gofastcore.BlockCost + len(text))
 	}
+	s.cleaned.Add(cleaned)
 	off := s.m.Source(start)
 	b := gofastcore.Block{Kind: gofastcore.KindCode, Text: text,
 		Language: s.format,
@@ -886,13 +905,14 @@ func (s *dSplitter) addRow(p *dFrame, u dUnit) {
 	r := &p.run
 	if len(r.rows) == 0 {
 		r.start = u.start
-		r.cost = gofastcore.BlockCost
+		r.cost = gofastcore.BlockCost + gofastcore.RowCost // and the header row
 		if r.colOf == nil {
 			r.colOf = map[string]int{}
 		}
 	}
 	vals := r.takeVals(len(u.cells))
 	size := 0
+	var cleaned clean.Counts
 	// The text of the cells the reader did not make is made in rowBuf,
 	// cell after cell, and the row's cells are slices of one string.
 	buf, ends := s.rowBuf[:0], s.cellEnds[:0]
@@ -906,10 +926,10 @@ func (s *dSplitter) addRow(p *dFrame, u dUnit) {
 			col = len(r.cols)
 			r.colOf[k] = col
 			r.cols = append(r.cols, k)
-			r.cost += gofastcore.CellCost*(len(r.rows)+1) + len(k)
+			r.cost += gofastcore.CellCost*(len(r.rows)+1) + len(headerCell(k, new(clean.Counts)))
 		}
 		if c.set {
-			v := cleanCell(c.text, &r.controls)
+			v := cleanCell(c.text, &cleaned)
 			vals = append(vals, dVal{col, v})
 			ends = append(ends, -1)
 			size += len(v)
@@ -918,7 +938,7 @@ func (s *dSplitter) addRow(p *dFrame, u dUnit) {
 		n := len(buf)
 		buf = s.appendCell(buf, c)
 		if !cellAsIs(buf[n:]) {
-			v := cleanCell(string(buf[n:]), &r.controls)
+			v := cleanCell(string(buf[n:]), &cleaned)
 			buf = append(buf[:n], v...)
 		}
 		vals = append(vals, dVal{col: col})
@@ -945,9 +965,12 @@ func (s *dSplitter) addRow(p *dFrame, u dUnit) {
 		r.vals = append(make([][]dVal, 0, s.rowHint), r.vals...)
 		s.rowHint = 0
 	}
+	if cleaned != (clean.Counts{}) {
+		r.cleaned = append(r.cleaned, rowCleaned{len(r.rows), cleaned})
+	}
 	r.rows = append(r.rows, dRow{u.start, u.end, u.index})
 	r.vals = append(r.vals, vals)
-	r.cost += gofastcore.CellCost*len(r.cols) + size
+	r.cost += gofastcore.RowCost + gofastcore.CellCost*len(r.cols) + size
 	r.end = u.end
 	if len(r.rows) == 2 {
 		// A run of two records is a table: what is before it is made
@@ -1107,7 +1130,7 @@ func (s *dSplitter) flushRun(p *dFrame) {
 func (s *dSplitter) resetRun(r *dRun) {
 	clear(r.vals)
 	clear(r.slab)
-	*r = dRun{rows: r.rows[:0], vals: r.vals[:0], slab: r.slab[:0]}
+	*r = dRun{rows: r.rows[:0], vals: r.vals[:0], slab: r.slab[:0], cleaned: r.cleaned[:0]}
 }
 
 // table makes a table of the rows of p's run: one block however many,
@@ -1140,18 +1163,19 @@ func (s *dSplitter) table(p *dFrame) {
 	cells := make([]string, width*(len(r.rows)+1))
 	header := cells[:width:width]
 	size := 0
+	var cleaned clean.Counts // of the header and of the rows given
 	for i, k := range r.cols {
-		header[i] = gofastcore.ExpandLigatures(s.clean([]byte(k)))
+		header[i] = headerCell(k, &cleaned)
 		size += len(header[i])
 	}
-	if !s.text.Take(gofastcore.BlockCost + gofastcore.CellCost*width + size) {
+	// The header is a row like any other.
+	if !s.text.Take(gofastcore.BlockCost + gofastcore.RowCost + gofastcore.CellCost*width + size) {
 		s.spent = true
 		return
 	}
 	t.Rows = append(t.Rows, header)
 	t.RowLocs = append(t.RowLocs, gofastcore.Location{})
 	end := r.rows[len(r.rows)-1].end
-	s.controls += r.controls // counted for every row: a row cut off by the budget, too, as before
 	for i, u := range r.rows {
 		u := u.unit()
 		row := cells[(i+1)*width : (i+2)*width : (i+2)*width]
@@ -1160,7 +1184,7 @@ func (s *dSplitter) table(p *dFrame) {
 			row[c.col] = c.v
 			size += len(c.v)
 		}
-		if !s.text.Take(gofastcore.CellCost*width + size) {
+		if !s.text.Take(gofastcore.RowCost + gofastcore.CellCost*width + size) {
 			s.spent = true
 			break
 		}
@@ -1176,6 +1200,12 @@ func (s *dSplitter) table(p *dFrame) {
 		s.cuts.Cut(len(t.Rows))
 	}
 	if len(t.Rows) > 1 {
+		for _, c := range r.cleaned {
+			if c.row < len(t.Rows)-1 {
+				cleaned.Add(c.n)
+			}
+		}
+		s.cleaned.Add(cleaned)
 		off := s.m.Source(start)
 		// The table's paths are those of its first and last rows.
 		b := gofastcore.Block{Kind: gofastcore.KindTable, Table: t,
@@ -1235,13 +1265,16 @@ func (s *dSplitter) commentEnd(i, end int) int {
 }
 
 // notRead returns where the text not made into blocks begins: after the
-// last block, at the next line when the last block ended at a line end.
+// last block, at the next line when nothing but commas, brackets and
+// white space follows the last block on its line, which was then read.
 func (s *dSplitter) notRead() int {
-	from := s.lastEnd
-	if from < len(s.src) && (s.src[from] == '\n' || s.src[from] == '\r') {
-		_, from = lineAt(s.src, from)
+	if s.lastEnd == 0 {
+		return 0 // no block: no line was read
 	}
-	return from
+	if end, next := lineAt(s.src, s.lastEnd); onlyPunct(s.src[s.lastEnd:end]) {
+		return next
+	}
+	return s.lastEnd
 }
 
 // lineAt returns the end of the line at pos (before its line end) and the
@@ -1388,17 +1421,20 @@ func lineStartAbove(b []byte, pos, floor int) int {
 	return pos
 }
 
-// clean returns the text of a block, as cleanCode.
-func (s *dSplitter) clean(b []byte) string { return cleanCode(b, &s.controls) }
+// headerCell is the column's key k as a cell of the header row.
+func headerCell(k string, n *clean.Counts) string {
+	return gofastcore.ExpandLigatures(cleanCode([]byte(k), n))
+}
 
 // cleanCode returns text as a code block holds it: line ends made "\n",
-// control characters other than tab dropped (counted in *controls), line
-// ends at its end left out.
-func cleanCode(b []byte, controls *int) string { return cleanCodeAfter(nil, b, controls) }
+// control characters other than tab dropped, code points from U+0080 to
+// U+009F read as windows-1252 characters (appendC1; both counted in *n),
+// line ends at its end left out.
+func cleanCode(b []byte, n *clean.Counts) string { return cleanCodeAfter(nil, b, n) }
 
 // cleanCodeAfter returns prefix followed by the text cleanCode makes of
 // b, in one string: a block's path and its text are one allocation.
-func cleanCodeAfter(prefix, b []byte, controls *int) string {
+func cleanCodeAfter(prefix, b []byte, n *clean.Counts) string {
 	if codeAsIs(b) {
 		// No carriage return and no control character: the text is b, but
 		// for the line ends at its end, made a string once.
@@ -1415,16 +1451,15 @@ func cleanCodeAfter(prefix, b []byte, controls *int) string {
 		out.Write(b[:end])
 		return out.String()
 	}
-	return cleanLines(prefix, b, controls)
+	return cleanLines(prefix, b, n)
 }
 
-// cleanLines returns prefix followed by b with its line ends made "\n" and its control
-// characters other than tab dropped (counted in *controls), line ends at
-// its end left out. The text is made in memory of its own: b is the
+// cleanLines returns prefix followed by what cleanCode makes of b. The text is made in memory of its own: b is the
 // input, which the locations of the blocks are found in, and is never
 // written. What is between the line ends and control characters is
 // copied as it is.
-func cleanLines(prefix, b []byte, controls *int) string {
+func cleanLines(prefix, b []byte, n *clean.Counts) string {
+	var one [utf8.UTFMax]byte
 	var out strings.Builder
 	out.Grow(len(prefix) + len(b))
 	out.Write(prefix)
@@ -1446,14 +1481,19 @@ func cleanLines(prefix, b []byte, controls *int) string {
 			from = i
 			continue
 		}
-		n := controlLen(b, i)
-		if n == 0 {
+		c1 := isC1(b, i)
+		if c == 0xC2 && !c1 {
 			i++
 			continue
 		}
-		*controls++
 		out.Write(b[from:i])
-		i += n
+		if c1 {
+			out.Write(appendC1(one[:0], b[i+1], n))
+			i++
+		} else {
+			n.Removed++
+		}
+		i++
 		from = i
 	}
 	out.Write(b[from:])
@@ -1461,34 +1501,29 @@ func cleanLines(prefix, b []byte, controls *int) string {
 	return all[:len(prefix)+len(strings.TrimRight(all[len(prefix):], "\n"))]
 }
 
-// controlLen returns the length of the control character at b[i] that
-// code leaves out (any but tab and line feed; C1 controls are two bytes),
-// or 0.
-func controlLen(b []byte, i int) int {
-	switch c := b[i]; {
-	case c < 0x20 && c != '\t' && c != '\n', c == 0x7F:
-		return 1
-	case c == 0xC2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9F:
-		return 2
-	}
-	return 0
-}
-
 // codeLen returns the length of the start of b that cleanCode makes the
 // first n bytes of its text (n at a character boundary): its line ends
-// "\n" there, its control characters dropped. Control characters right
+// "\n" there, its control characters dropped, its code points from U+0080
+// to U+009F as long as what they are read as. Control characters right
 // after the n bytes, on their line, are in it.
 func codeLen(b []byte, n int) int {
+	var one [utf8.UTFMax]byte
+	var uncounted clean.Counts
 	got := 0
 	for pos := 0; pos < len(b); {
 		end, next := lineAt(b, pos)
 		for i := pos; i < end; {
-			if w := controlLen(b[:end], i); w > 0 {
-				i += w
+			if c := b[i]; c < 0x20 && c != '\t' || c == 0x7F {
+				i++
 				continue
 			}
 			if got == n {
 				return i
+			}
+			if isC1(b[:end], i) {
+				got += len(appendC1(one[:0], b[i+1], &uncounted))
+				i += 2
+				continue
 			}
 			got++
 			i++
@@ -1502,37 +1537,44 @@ func codeLen(b []byte, n int) int {
 	return len(b)
 }
 
-// codeAsIs reports whether b holds no carriage return and no control
-// character other than tab and line feed: what cleanCode keeps of it is
+// codeAsIs reports whether b holds no carriage return, no control
+// character other than tab and line feed and no code point from U+0080 to
+// U+009F: what cleanCode keeps of it is
 // all of it, but for line ends at its end.
 func codeAsIs(b []byte) bool {
 	for i, c := range b {
-		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || c == 0xC2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9F {
+		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || isC1(b, i) {
 			return false
 		}
 	}
 	return true
 }
 
-// cleanCell drops a cell's control characters other than tab and line
-// feed, counted in *controls.
-func cleanCell(v string, controls *int) string {
+// cleanCell cleans the text of a cell, or a metadata value: its control
+// characters other than tab and line feed are dropped, its code points
+// from U+0080 to U+009F are read as windows-1252 characters, both counted
+// in *n, and its ligatures are written as their letters.
+func cleanCell(v string, n *clean.Counts) string {
 	v = gofastcore.ExpandLigatures(v)
 	if !hasControl(v) {
 		return v
 	}
-	parts := strings.Split(v, "\n")
-	for i, p := range parts {
-		parts[i] = string(dropControls(nil, []byte(p), controls))
+	b := make([]byte, 0, len(v))
+	for i, line := range strings.Split(v, "\n") {
+		if i > 0 {
+			b = append(b, '\n')
+		}
+		b = dropControls(b, []byte(line), n)
 	}
-	return strings.Join(parts, "\n")
+	return string(b)
 }
 
 // cellAsIs reports whether cleanCell leaves the text b as it is: no
-// control character but tab and line feed, and no ligature.
+// control character but tab and line feed, no code point from U+0080 to
+// U+009F, and no ligature.
 func cellAsIs(b []byte) bool {
 	for i, c := range b {
-		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || c == 0xC2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9F ||
+		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || isC1(b, i) ||
 			c == 0xEF && i+2 < len(b) && b[i+1] == 0xAC && b[i+2] >= 0x80 && b[i+2] <= 0x86 {
 			return false
 		}
@@ -1540,10 +1582,12 @@ func cellAsIs(b []byte) bool {
 	return true
 }
 
+// hasControl reports whether v holds a control character but tab and line
+// feed, or a code point from U+0080 to U+009F.
 func hasControl(v string) bool {
 	for i := 0; i < len(v); i++ {
 		c := v[i]
-		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || c == 0xC2 && i+1 < len(v) && v[i+1] >= 0x80 && v[i+1] <= 0x9F {
+		if c < 0x20 && c != '\t' && c != '\n' || c == 0x7F || isC1(v, i) {
 			return true
 		}
 	}

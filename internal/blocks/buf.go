@@ -5,6 +5,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // buf collects the text of one block, with core's blocktext.Builder: it
@@ -31,9 +32,8 @@ type buf struct {
 	// whose spans are open (walker.inline): an element nested in them
 	// that adds no style of its own opens none.
 	style gofastcore.Style
-	// controls, when set, counts the control characters add drops:
-	// those with no meaning as text, not white space, line ends or tabs.
-	controls *int
+	// taken is what takeCounts has given of the builder's counts.
+	taken clean.Counts
 }
 
 func newBuf() *buf { return &buf{start: -1, first: -1} }
@@ -43,6 +43,19 @@ func newBuf() *buf { return &buf{start: -1, first: -1} }
 func (b *buf) reset() {
 	b.start, b.end, b.first = -1, 0, -1
 	b.anchor, b.href = "", ""
+}
+
+// again readies the buffer of a table's cell, after finish, for the next
+// one, and reports whether it can be used: not where an anchor in the
+// cell still waits for text.
+func (b *buf) again() bool {
+	if len(b.anchors) > 0 {
+		return false
+	}
+	b.reset()
+	b.style, b.serial = 0, 0
+	b.t.KeepIndent, b.t.KeepTrailing = false, false
+	return true
 }
 
 // cover widens the block's source range to [start, end).
@@ -83,7 +96,8 @@ func (b *buf) softBreak() { b.t.LineEnd() }
 
 // add appends text in the given white-space mode with its declared
 // display reasons. Verbatim text (declared code) keeps every character but
-// controls; other text has its white space collapsed per mode and its
+// control characters, and has a code point from U+0080 to U+009F read as
+// the windows-1252 character of its value, as all text has; other text has its white space collapsed per mode and its
 // ligatures written as letters.
 func (b *buf) add(t string, ws dom.WS, h gofastcore.Display, verbatim bool) {
 	mode := blocktext.Collapse
@@ -98,7 +112,6 @@ func (b *buf) add(t string, ws dom.WS, h gofastcore.Display, verbatim bool) {
 		mode, b.t.Flags = blocktext.Keep, clean.Verbatim
 		b.t.KeepIndent, b.t.KeepTrailing = true, true
 	}
-	removed := b.t.Removed
 	if h != 0 {
 		s := b.t.Open(gofastcore.Span{Display: h})
 		b.t.AppendString(t, mode)
@@ -106,9 +119,17 @@ func (b *buf) add(t string, ws dom.WS, h gofastcore.Display, verbatim bool) {
 	} else {
 		b.t.AppendString(t, mode)
 	}
-	if b.controls != nil {
-		*b.controls += b.t.Removed - removed
-	}
+}
+
+// takeCounts returns what cleaning did to the text added since the last
+// call (clean.Counts): the control characters with no meaning as text
+// it removed, not white space, line ends or tabs, and the code points
+// from U+0080 to U+009F it read as windows-1252 characters or replaced.
+// The caller counts it where the text is given (walker.count).
+func (b *buf) takeCounts() clean.Counts {
+	n := warn.Since(&b.t, b.taken)
+	b.taken = warn.Built(&b.t)
+	return n
 }
 
 // finish returns the block's text, trimmed, with its display reasons and

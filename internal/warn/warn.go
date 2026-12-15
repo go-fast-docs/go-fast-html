@@ -16,11 +16,12 @@ import (
 )
 
 // RowFit takes a table's room from the text budget as its rows are read:
-// gofastcore.BlockCost for the block with its first row, and
-// gofastcore.CellCost for each cell of the grid, filled or not (the
-// cells' text is taken as it is read). A table that is read whole has
-// taken BlockCost and CellCost for each of its rows times its columns,
-// whatever the widths of its rows.
+// gofastcore.BlockCost for the block with its first row,
+// gofastcore.RowCost for each row, and gofastcore.CellCost for each cell
+// of the grid, filled or not (the cells' text is taken as it is read). A
+// table that is read whole has taken BlockCost, RowCost for each of its
+// rows and CellCost for each of its rows times its columns, whatever the
+// widths of its rows.
 type RowFit struct {
 	Budget *gofastcore.TextBudget
 	// Taken is what was taken from Budget.
@@ -43,7 +44,7 @@ func (f *RowFit) Add(width, cells int) bool {
 	if n := f.cells + int64(cells); f.Sparse > 0 && grid > 16*n+f.Sparse {
 		grid = 16*n + f.Sparse
 	}
-	cost := gofastcore.BlockCost + gofastcore.CellCost*grid - f.Taken
+	cost := gofastcore.BlockCost + gofastcore.RowCost*rows + gofastcore.CellCost*grid - f.Taken
 	if cost > 0 {
 		if f.Budget != nil && (cost > f.Budget.Left() || cost > math.MaxInt32) {
 			f.Budget.Exhaust()

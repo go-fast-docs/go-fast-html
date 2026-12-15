@@ -9,6 +9,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // Style holds what an inline style declares. A field is its zero value
@@ -45,11 +47,11 @@ func Parse(s string) Style {
 		if !ok {
 			continue
 		}
-		prop = strings.ToLower(strings.TrimSpace(prop))
-		val = strings.TrimSpace(val)
+		prop = strings.ToLower(clean.TrimSpace(prop))
+		val = clean.TrimSpace(val)
 		imp := false
-		if i := strings.LastIndexByte(val, '!'); i >= 0 && strings.EqualFold(strings.TrimSpace(val[i+1:]), "important") {
-			val, imp = strings.TrimSpace(val[:i]), true
+		if i := strings.LastIndexByte(val, '!'); i >= 0 && strings.EqualFold(clean.TrimSpace(val[i+1:]), "important") {
+			val, imp = clean.TrimSpace(val[:i]), true
 		}
 		if important[prop] && !imp {
 			continue

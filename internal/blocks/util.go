@@ -11,8 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 func (w *walker) title(n *dom.Node) {
@@ -20,15 +23,16 @@ func (w *walker) title(n *dom.Node) {
 		return
 	}
 	w.res.Title = true
-	t, ctl := cleanProse(string(textOf(n)), true)
 	before := w.res.MetaCut
-	w.res.Meta.Title = w.metaValue(t, ctl)
+	raw := string(textOf(n))
+	v, cleaned := cleanProse(raw, true)
+	w.res.Meta.Title, w.res.TitleCleaned = w.cutMeta(raw, v, cleaned)
 	w.res.TitleCut = w.res.MetaCut > before
 }
 
 func (w *walker) meta(n *dom.Node) {
 	content, _ := n.Attr("content")
-	if eq, ok := n.Attr("http-equiv"); ok && strings.EqualFold(strings.TrimSpace(eq), "refresh") {
+	if eq, ok := n.Attr("http-equiv"); ok && strings.EqualFold(clean.TrimSpace(eq), "refresh") {
 		if strings.Contains(strings.ToLower(content), "url") {
 			w.res.External[RefReload]++
 		}
@@ -43,15 +47,15 @@ func (w *walker) meta(n *dom.Node) {
 		name, _ = n.Attr("property")
 	}
 	m := &w.res.Meta
-	v, ctl := cleanProse(content, true)
+	v, cleaned := cleanProse(content, true)
 	if v == "" {
 		return
 	}
 	// A value is cut, and counted, only where it is used.
-	switch strings.ToLower(strings.TrimSpace(name)) {
+	switch strings.ToLower(clean.TrimSpace(name)) {
 	case "author":
 		if len(m.Authors) < MaxMetaList {
-			m.Authors = append(m.Authors, w.metaValue(v, ctl))
+			m.Authors = append(m.Authors, w.metaValue(content, v, cleaned))
 		} else {
 			w.res.AuthorsLeftOut++
 		}
@@ -60,17 +64,17 @@ func (w *walker) meta(n *dom.Node) {
 			m.Extra = map[string]string{}
 		}
 		if _, ok := m.Extra["description"]; !ok {
-			m.Extra["description"] = w.metaValue(v, ctl)
+			m.Extra["description"] = w.metaValue(content, v, cleaned)
 		}
 	case "keywords":
 		if len(m.Keywords) < MaxMetaList {
-			m.Keywords = append(m.Keywords, w.metaValue(v, ctl))
+			m.Keywords = append(m.Keywords, w.metaValue(content, v, cleaned))
 		} else {
 			w.res.KeywordsLeftOut++
 		}
 	case "generator":
 		if m.Application == "" {
-			m.Application = w.metaValue(v, ctl)
+			m.Application = w.metaValue(content, v, cleaned)
 		}
 	default:
 		// Any other: in Extra["meta.<name>"], the name as written, the
@@ -88,7 +92,7 @@ func (w *walker) meta(n *dom.Node) {
 			w.res.MetaNamesLeftOut++
 			return
 		}
-		v = w.metaValue(v, ctl)
+		v, cleaned = w.cutMeta(content, v, cleaned)
 		if seen {
 			v = old + "\n" + v
 			if len(v) > MaxMeta {
@@ -98,6 +102,7 @@ func (w *walker) meta(n *dom.Node) {
 		} else {
 			w.metaNames++
 		}
+		w.res.MetaCleaned.Add(cleaned)
 		m.Extra[key] = v
 	}
 }
@@ -108,7 +113,7 @@ func (w *walker) canonical(n *dom.Node, rel string) {
 	if w.frame != nil || w.res.Meta.Extra["url"] != "" {
 		return
 	}
-	for _, r := range strings.Fields(strings.ToLower(rel)) {
+	for _, r := range clean.Fields(strings.ToLower(rel)) {
 		if r != "canonical" {
 			continue
 		}
@@ -128,19 +133,24 @@ func (w *walker) canonical(n *dom.Node, rel string) {
 	}
 }
 
-// metaValue returns a metadata value used, cut to MaxMeta, and counts the
-// control characters ctl dropped from it.
-func (w *walker) metaValue(s string, ctl int) string {
-	w.res.Controls += ctl
-	if len(s) <= MaxMeta {
-		return s
+// metaValue returns a metadata value that is used, v, cut to MaxMeta, and
+// counts what cleaning did to the part given: raw is the value as the
+// page has it, and cleaned the counts of all of it.
+func (w *walker) metaValue(raw, v string, cleaned clean.Counts) string {
+	v, cleaned = w.cutMeta(raw, v, cleaned)
+	w.res.MetaCleaned.Add(cleaned)
+	return v
+}
+
+// cutMeta cuts v as metaValue does, and returns it with the counts of the
+// part given, not yet counted.
+func (w *walker) cutMeta(raw, v string, cleaned clean.Counts) (string, clean.Counts) {
+	if len(v) <= MaxMeta {
+		return v, cleaned
 	}
 	w.res.MetaCut++
-	n := MaxMeta
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return strings.TrimSpace(s[:n])
+	v = clean.TrimSpace(charset.CutUTF8(v, MaxMeta))
+	return v, warn.Given(raw, cleaned, len(v), func(s string) (string, clean.Counts) { return cleanProse(s, true) })
 }
 
 // image emits an img as an image block, after the block it stands in.
@@ -157,7 +167,7 @@ func (w *walker) image(n *dom.Node) {
 			src, _ = n.Attr("xlink:href")
 		}
 	}
-	src = strings.TrimSpace(src)
+	src = clean.TrimSpace(src)
 	data := hasScheme(src, "data")
 	if src != "" && !data && !isScriptURL(src) {
 		w.external(src, RefPicture)
@@ -211,8 +221,9 @@ func (w *walker) image(n *dom.Node) {
 			img.ID = "sha256:" + hex.EncodeToString(sum[:16])
 		}
 	}
-	w.later(gofastcore.Block{Kind: gofastcore.KindImage, Text: w.prose(alt, true), Image: img,
-		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
+	text, cleaned := cleanProse(alt, true)
+	w.later(gofastcore.Block{Kind: gofastcore.KindImage, Text: text, Image: img,
+		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))}, cleaned)
 }
 
 // altNote emits, with ImagesNone, the alt text of an image as a note
@@ -232,13 +243,14 @@ func (w *walker) altNote(n *dom.Node) {
 	if !ok {
 		return
 	}
-	v := w.prose(alt, true)
+	v, cleaned := cleanProse(alt, true)
 	if v == "" {
+		w.count(cleaned)
 		return
 	}
-	w.laterAlt(gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
+	w.laterBlock(waiting{n: cleaned, alt: true, b: gofastcore.Block{Kind: gofastcore.KindNote, Text: v,
 		Attrs:   map[string]string{gofastcore.AttrNoteType: NoteAttribute, AttrAttribute: "alt"},
-		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
+		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))}})
 }
 
 // ImageRef is an image a page refers to that is inside the container the
@@ -264,7 +276,7 @@ func (w *walker) resolveImage(n *dom.Node, src string) (ImageRef, bool) {
 			if i >= maxSrcset {
 				break
 			}
-			f := strings.Fields(c)
+			f := clean.Fields(c)
 			if len(f) == 0 {
 				continue
 			}
@@ -314,10 +326,10 @@ func (w *walker) dataURI(s string) (mime string, data []byte, ok, overBudget boo
 		return "", nil, false, false
 	}
 	params := strings.Split(head, ";")
-	mime = strings.ToLower(strings.TrimSpace(params[0]))
+	mime = strings.ToLower(clean.TrimSpace(params[0]))
 	b64 := false
 	for _, p := range params[1:] {
-		if strings.EqualFold(strings.TrimSpace(p), "base64") {
+		if strings.EqualFold(clean.TrimSpace(p), "base64") {
 			b64 = true
 		}
 	}
@@ -329,14 +341,14 @@ func (w *walker) dataURI(s string) (mime string, data []byte, ok, overBudget boo
 		return "", nil, false, true
 	}
 	if b64 {
-		clean := strings.Map(func(r rune) rune {
+		b := strings.Map(func(r rune) rune {
 			if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' {
 				return -1
 			}
 			return r
 		}, body)
-		clean = strings.TrimRight(clean, "=")
-		d, err := base64.RawStdEncoding.DecodeString(clean)
+		b = strings.TrimRight(b, "=")
+		d, err := base64.RawStdEncoding.DecodeString(b)
 		if err != nil {
 			return "", nil, false, false
 		}
@@ -376,30 +388,31 @@ func textOf(n *dom.Node) []byte {
 
 // Clean makes a string read from outside a page (EPUB metadata, a table
 // of contents) into prose: invalid UTF-8 replaced, white space collapsed,
-// control characters dropped, ligatures written as letters. It returns
-// the number of control characters dropped.
-func Clean(s string) (string, int) {
+// control characters dropped, code points from U+0080 to U+009F read as
+// windows-1252 characters, ligatures written as letters. It returns the
+// counts of what cleaning did.
+func Clean(s string) (string, clean.Counts) {
 	return cleanProse(strings.ToValidUTF8(s, "\uFFFD"), true)
 }
 
 // cleanProse collapses white space (keeping line breaks when lines is
-// false), drops control characters and writes ligatures as letters. It
-// returns the number of control characters dropped (white space and line
-// ends are not counted).
-func cleanProse(s string, collapse bool) (string, int) {
+// false), drops control characters, reads a code point from U+0080 to
+// U+009F as the windows-1252 character of its value (U+0085, the
+// ellipsis, is no white space and no line end) and writes ligatures as
+// letters. It returns the counts of that (of the control characters, not
+// white space and line ends).
+func cleanProse(s string, collapse bool) (string, clean.Counts) {
 	if proseAsIs(s) {
-		return strings.Clone(s), 0
+		return strings.Clone(s), clean.Counts{}
 	}
-	n := 0
 	b := newBuf()
-	b.controls = &n
 	ws := dom.Normal
 	if !collapse {
 		ws = dom.PreLine
 	}
 	b.add(s, ws, 0, false)
 	t, _, _ := b.finish()
-	return t, n
+	return t, b.takeCounts()
 }
 
 // CleanRef is cleanRef, for a reference made outside the walk: an EPUB
@@ -408,30 +421,31 @@ func cleanProse(s string, collapse bool) (string, int) {
 func CleanRef(s string) string { return cleanRef(s) }
 
 // cleanRef drops control characters and surrounding white space from an
-// address or name, which is otherwise left as the source has it. What it
-// drops is not counted in Result.Controls: an address or a name
-// identifies something, and is not text. The result is a copy: the
+// address or name, and reads a code point from U+0080 to U+009F as the
+// windows-1252 character of its value, as text has it (charset.C1), so
+// that an id and a link to it agree; it is otherwise left as the source
+// has it. What it does is not counted in Result.Cleaned: an address or a
+// name identifies something, and is not text. The result is a copy: the
 // strings of the tree share the memory of the whole page, which a
 // document kept for long must not hold.
 func cleanRef(s string) string {
 	if !hasControl(s) {
-		return strings.Clone(strings.TrimSpace(s))
+		return strings.Clone(clean.TrimSpace(s))
 	}
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		switch {
+		case r < 0x20 || r == 0x7F:
 			return -1
+		case r >= 0x80 && r <= 0x9F:
+			c, ok := charset.C1(r)
+			if !ok {
+				return utf8.RuneError
+			}
+			return c
 		}
 		return r
 	}, s)
-	return strings.TrimSpace(s)
-}
-
-// prose is cleanProse for a value that is output: it counts what is
-// dropped.
-func (w *walker) prose(s string, collapse bool) string {
-	t, n := cleanProse(s, collapse)
-	w.res.Controls += n
-	return t
+	return clean.TrimSpace(s)
 }
 
 // anchorOf returns n's id, or for an <a>, its name; an id longer than
@@ -471,14 +485,17 @@ func codeLanguage(n *dom.Node) (lang string, long bool) {
 			continue
 		}
 		class, _ := e.Attr("class")
-		for _, c := range strings.Fields(class) {
+		for _, c := range clean.Fields(class) {
 			for _, p := range []string{"language-", "lang-"} {
 				if l, ok := strings.CutPrefix(c, p); ok && l != "" {
+					if len(l) <= MaxLang {
+						l = cleanRef(strings.ToLower(l))
+					}
 					if len(l) > MaxLang {
 						long = true
 						continue
 					}
-					return cleanRef(strings.ToLower(l)), false
+					return l, false
 				}
 			}
 		}
@@ -527,7 +544,7 @@ func isScriptURL(s string) bool {
 }
 
 func loadsResource(rel string) bool {
-	for _, r := range strings.Fields(strings.ToLower(rel)) {
+	for _, r := range clean.Fields(strings.ToLower(rel)) {
 		switch r {
 		case "stylesheet", "icon", "preload", "prefetch", "modulepreload", "import", "manifest", "apple-touch-icon":
 			return true
@@ -540,7 +557,7 @@ func loadsResource(rel string) bool {
 // parsing integers do. A number of more than 18 digits is not valid
 // (an overflow, as browsers find it); it is not cut to fewer digits.
 func parseInt(s string) (int64, bool) {
-	s = strings.TrimSpace(s)
+	s = clean.TrimSpace(s)
 	sign := 0
 	if sign < len(s) && (s[sign] == '-' || s[sign] == '+') {
 		sign++
@@ -780,7 +797,7 @@ func hasAttrText(n *dom.Node) bool {
 // scriptURLLanguage is the language of the code of a javascript: or
 // vbscript: address.
 func scriptURLLanguage(s string) string {
-	if hasScheme(strings.TrimSpace(s), "vbscript") {
+	if hasScheme(clean.TrimSpace(s), "vbscript") {
 		return "vbscript"
 	}
 	return "javascript"

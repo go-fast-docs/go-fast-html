@@ -13,7 +13,7 @@ func render(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := d.Render(math.MaxInt)
+	h := d.Render(math.MaxInt, math.MaxInt64)
 	// Compare without the line breaks between blocks, with the values
 	// given apart written in.
 	return strings.ReplaceAll(string(expand(t, h)), "\n", "")
@@ -115,7 +115,7 @@ func TestGFM(t *testing.T) {
 func TestSourceMapTableAfterParagraph(t *testing.T) {
 	src := "> one\n> two\n> | a |\n> | - |\n> | b |\n"
 	d, _ := Parse(context.Background(), src)
-	h := d.Render(math.MaxInt)
+	h := d.Render(math.MaxInt, math.MaxInt64)
 	html := string(h.B)
 	for _, c := range []struct{ html, src string }{
 		{"<p>one\ntwo</p>", "one\n> two"},
@@ -135,7 +135,7 @@ func TestSourceMapTableAfterParagraph(t *testing.T) {
 func TestSourceMap(t *testing.T) {
 	src := "# Head\n\npara one\nline two\n\n<div>\n<p id=x>raw</p>\n</div>\n"
 	d, _ := Parse(context.Background(), src)
-	h := d.Render(math.MaxInt)
+	h := d.Render(math.MaxInt, math.MaxInt64)
 	html := string(h.B)
 	at := func(sub string) (int, int) {
 		i := strings.Index(html, sub)
@@ -159,7 +159,7 @@ func TestDeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Render(math.MaxInt)
+	d.Render(math.MaxInt, math.MaxInt64)
 }
 
 // Run with -fuzzminimizetime=2s: see FuzzExtract in the root package.
@@ -177,7 +177,7 @@ func FuzzMarkdown(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := d.Render(1 << 20)
+		h := d.Render(1<<20, math.MaxInt64)
 		// The map's stretches are in order and do not overlap, and say
 		// places in the source.
 		for i, sg := range h.segs {
@@ -214,7 +214,7 @@ func TestRenderCutInParagraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	const limit = 10000
-	h := d.Render(limit)
+	h := d.Render(limit, math.MaxInt64)
 	if !h.Cut {
 		t.Fatal("not cut")
 	}

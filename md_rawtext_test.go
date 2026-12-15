@@ -3,6 +3,7 @@ package gofasthtml
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func fullHTML(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := d.Render(1 << 30)
+	h := d.Render(1<<30, math.MaxInt64)
 	var b strings.Builder
 	last := 0
 	for _, v := range h.Values {

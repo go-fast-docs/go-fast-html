@@ -36,7 +36,7 @@ func TestTableBudget(t *testing.T) {
 		t.Fatal("no limit.exceeded")
 	}
 	rows := len(p.Blocks[0].Table.Rows)
-	if rows == 0 || rows*1000*gofastcore.CellCost > 1<<20 {
+	if rows == 0 || rows*(gofastcore.RowCost+1000*gofastcore.CellCost) > 1<<20 {
 		t.Errorf("%d rows kept", rows)
 	}
 }
@@ -71,7 +71,7 @@ func TestMarkdownWideTable(t *testing.T) {
 	if tb == nil || len(tb.Rows[0]) != 5000 || len(tb.Rows) < 2 || tb.Rows[1][0] != "x" || tb.Rows[1][1] != "" {
 		t.Fatalf("table %v", p.Blocks[0].Kind)
 	}
-	if len(tb.Rows)*5000*gofastcore.CellCost > 8<<20 {
+	if len(tb.Rows)*(gofastcore.RowCost+5000*gofastcore.CellCost) > 8<<20 {
 		t.Errorf("%d rows kept", len(tb.Rows))
 	}
 }

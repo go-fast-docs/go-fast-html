@@ -17,10 +17,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/jsonscan"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // AttrOutput is the Block.Attrs key that marks a block made from the
@@ -280,18 +282,23 @@ func nbInvalidUTF8(src []byte) int {
 	return n
 }
 
-// metaText cleans a metadata value and cuts it at blocks.MaxMeta, counting
-// the cut in t.
+// metaText cleans a metadata value and cuts what that gives at
+// blocks.MaxMeta, counting the cut, and what cleaning did to the part
+// given, in t.
 func metaText(s string, t *tally) string {
-	if len(s) > blocks.MaxMeta {
-		n := blocks.MaxMeta
-		for n > 0 && s[n]&0xC0 == 0x80 {
-			n--
-		}
-		s = s[:n]
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	f := func(s string) (string, clean.Counts) {
+		var n clean.Counts
+		return strings.TrimSpace(string(cleanAppend(nil, []byte(s), &n))), n
+	}
+	v, n := f(s)
+	if len(v) > blocks.MaxMeta {
+		v = cutUTF8(v, blocks.MaxMeta)
+		n = warn.Given(s, n, len(v), f)
 		t.meta.values++
 	}
-	return strings.TrimSpace(string(cleanAppend(nil, []byte(strings.ToValidUTF8(s, "\uFFFD")), &t.controls)))
+	t.cleaned.Add(n)
+	return v
 }
 
 // metadata reads the notebook's metadata: its title and authors, and the
@@ -359,6 +366,7 @@ type fragment struct {
 	latex  bool   // its code block is a LaTeX formula
 	hidden bool   // the notebook declares it collapsed
 	values []md.Value
+	full   bool // md.HTML.Full
 }
 
 // cell reads the i-th cell. A cell that is not a JSON object is counted
@@ -374,7 +382,7 @@ func (r *nbReader) cell(i int, raw json.RawMessage) error {
 	outputsHidden := flag(jup["outputs_hidden"]) || flag(meta["collapsed"]) || flag(c["collapsed"])
 	anchor := ""
 	if id := r.str(c["id"]); id != "" && utf8.ValidString(id) && !strings.ContainsFunc(id, nbControl) {
-		if len(id) > blocks.MaxAnchor {
+		if id, _ = cleanLine(id); len(id) > blocks.MaxAnchor {
 			r.agg.AnchorsLeftOut++
 		} else {
 			anchor = id
@@ -444,7 +452,7 @@ func (r *nbReader) cell(i int, raw json.RawMessage) error {
 			r.decodeCut = true
 			return nil
 		}
-		pc.values = f.values
+		pc.values, pc.full = f.values, f.full
 		w, err := r.e.walk(r.ctx, f.html, f.source, pc)
 		if err != nil {
 			return err
@@ -501,8 +509,9 @@ func setAttr(b *gofastcore.Block, k, v string) {
 	b.Attrs[k] = v
 }
 
-// nbControl reports a control character, which no anchor has.
-func nbControl(c rune) bool { return c < 0x20 || c == 0x7F || c >= 0x80 && c < 0xA0 }
+// nbControl reports a control character, which no anchor has. A code
+// point from U+0080 to U+009F is a character (blocks.CleanRef).
+func nbControl(c rune) bool { return c < 0x20 || c == 0x7F }
 
 // hideBlock marks a whole block hidden, as the notebook declares its
 // cell's input or outputs collapsed. The reason then applies to the whole
@@ -546,12 +555,12 @@ func (r *nbReader) markdown(s string) (fragment, error) {
 	if err != nil {
 		return fragment{}, err
 	}
-	h := d.Render(int(min(max(r.decode.Left(), 0), math.MaxInt32)))
+	h := d.Render(int(min(max(r.decode.Left(), 0), math.MaxInt32)), r.pc.text.Left())
 	if h.Cut {
 		r.decodeCut = true
 	}
 	r.replaced += h.Replaced
-	return fragment{html: h.B, values: h.Values}, nil
+	return fragment{html: h.B, values: h.Values, full: h.Full}, nil
 }
 
 // attachments resolves the images a Markdown cell names as
@@ -600,11 +609,12 @@ func (r *nbReader) attachments(i int, att map[string]map[string]json.RawMessage)
 // characters or longer than blocks.MaxAnchor, the start of the SHA-256 of
 // the name in its place.
 func attachmentID(i int, name string) string {
-	if len(name) > blocks.MaxAnchor || !utf8.ValidString(name) || strings.ContainsFunc(name, nbControl) {
+	given, _ := cleanLine(name)
+	if len(given) > blocks.MaxAnchor || !utf8.ValidString(name) || strings.ContainsFunc(name, nbControl) {
 		sum := sha256.Sum256([]byte(name))
-		name = "sha256:" + hex.EncodeToString(sum[:16])
+		given = "sha256:" + hex.EncodeToString(sum[:16])
 	}
-	return fmt.Sprintf("cell-%d/attachment:%s", i+1, name)
+	return fmt.Sprintf("cell-%d/attachment:%s", i+1, given)
 }
 
 // nbImage is an attached image, decoded once however many times its cell
@@ -626,13 +636,13 @@ func (r *nbReader) imageBytes(im *nbImage) ([]byte, bool) {
 	if im.size < 0 {
 		im.size = int64(len(im.value))
 		if im.mime != "image/svg+xml" {
-			clean := strings.Map(func(c rune) rune {
+			b64 := strings.Map(func(c rune) rune {
 				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
 					return -1
 				}
 				return c
 			}, im.value)
-			im.value = strings.TrimRight(clean, "=")
+			im.value = strings.TrimRight(b64, "=")
 			im.size = int64(base64.RawStdEncoding.DecodedLen(len(im.value)))
 		}
 	}
@@ -783,7 +793,7 @@ func (r *nbReader) merge(w walked) {
 	a.LanguagesLeftOut += s.LanguagesLeftOut
 	a.AnchorSpansLeftOut += s.AnchorSpansLeftOut
 	a.PageLabelsLeftOut += s.PageLabelsLeftOut
-	a.Controls += s.Controls
+	a.Cleaned.Add(s.Cleaned)
 	a.Images += s.Images
 	a.Pictures += s.Pictures
 	a.Stylesheets += s.Stylesheets
@@ -793,6 +803,7 @@ func (r *nbReader) merge(w walked) {
 	a.FrameDecode = a.FrameDecode || s.FrameDecode
 	a.FrameCaps.Add(s.FrameCaps)
 	a.FrameReplaced += s.FrameReplaced
+	a.AddData(s)
 	r.caps.Add(w.caps)
 	r.replaced += w.replaced
 	r.flattened += w.flattened

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // structBlock is a block as these tests compare it.
@@ -26,7 +27,7 @@ func structBlocks(t *testing.T, doc *gofastcore.Document, src string) []structBl
 		case gofastcore.KindCode:
 			sb.text = b.Text
 			// The text is the input at the block's location.
-			n := 0
+			var n clean.Counts
 			if got := cleanCode([]byte(loc), &n); got != b.Text {
 				t.Errorf("block %q: its location holds %q", b.Text, loc)
 			}

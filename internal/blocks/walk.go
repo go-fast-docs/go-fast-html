@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -115,11 +116,18 @@ type Result struct {
 	// member of the container (Config.Link), in the order met: an EPUB's
 	// references to its endnotes, which give each its Marker.
 	NoteRefs []NoteRef
-	// Controls counts the control characters with no meaning as text
-	// dropped from the text: of blocks, notes, alt text and metadata
-	// values. White space, line ends and tabs are not counted, nor what
-	// is dropped from addresses and names (anchors, links, languages).
-	Controls int
+	// Cleaned counts what cleaning did to the text given, of blocks,
+	// notes and alt text: the control characters with no
+	// meaning as text removed (not white space, line ends and tabs), and
+	// the code points from U+0080 to U+009F read as windows-1252
+	// characters or replaced by U+FFFD. Text the text budget leaves out
+	// is not counted, nor are addresses and names (anchors, links,
+	// languages), which are cleaned by the same rule.
+	Cleaned clean.Counts
+	// TitleCleaned is the same of Meta.Title, and MetaCleaned of the
+	// other values of Meta: whether they are given, and as what, is the
+	// caller's to say (an EPUB chapter's title can be its name).
+	TitleCleaned, MetaCleaned clean.Counts
 	// Images counts img elements, whether or not blocks were made.
 	Images int
 	// Pictures counts the blocks that are a picture's: the image blocks,
@@ -168,10 +176,13 @@ type Result struct {
 	// a <meta> declaration in an HTML document that names one, which
 	// decides nothing: the document was read as UTF-8 when its text is
 	// valid UTF-8 (DataCharsetUTF8), else as windows-1252
-	// (DataCharsetUnsupported); no declaration and bytes not UTF-8, read
+	// (DataCharsetUnsupported), or, where a byte order mark decided, in
+	// the encoding it gave (UTF-8, DataCharsetUTF16LE, DataCharsetUTF16BE);
+	// no declaration and bytes not UTF-8, read
 	// as the encoding recognised from them (its name; "(not determined)"
 	// after windows-1252 where none is certain).
 	DataCharsetIgnored, DataCharsetUnsupported, DataCharsetUTF8, DataEncodingGuessed Labels
+	DataCharsetUTF16LE, DataCharsetUTF16BE                                           Labels
 }
 
 // MaxMeta bounds the length of one metadata value.
@@ -213,24 +224,24 @@ type liCtx struct {
 }
 
 type walker struct {
-	ctx     context.Context
-	cfg     Config
-	res     *Result
-	buf     *buf
-	owner   *dom.Node // block element whose text buf holds, if one does
-	pending []gofastcore.Block
-	// pendingAlt holds the indexes in pending of the notes of images'
-	// alt text (altNote), in order.
-	pendingAlt []int
-	lists      []listCtx
-	li         *liCtx
-	heading    int
-	quote      int
-	caption    int
-	cell       int  // inside a table cell: block boundaries are line breaks
-	inHead     bool // inside <head>
-	steps      int
-	stop       bool
+	ctx   context.Context
+	cfg   Config
+	res   *Result
+	buf   *buf
+	owner *dom.Node // block element whose text buf holds, if one does
+	// cellBuf is the buffer of the last table cell read, for the next.
+	cellBuf *buf
+	// pending are the blocks that follow the one being read.
+	pending []waiting
+	lists   []listCtx
+	li      *liCtx
+	heading int
+	quote   int
+	caption int
+	cell    int  // inside a table cell: block boundaries are line breaks
+	inHead  bool // inside <head>
+	steps   int
+	stop    bool
 	// frame is the outermost element whose srcdoc or data: document is
 	// being read, in the page's own tree, and frameStart and frameEnd the
 	// bytes its blocks are located at (the element, or the attribute's
@@ -268,13 +279,19 @@ type walker struct {
 	muted *dom.Node
 }
 
-// newBuf returns a buffer whose dropped control characters are counted
-// in the result.
-func (w *walker) newBuf() *buf {
-	b := newBuf()
-	b.controls = &w.res.Controls
-	return b
+// waiting is a block that waits for the one being read to end.
+type waiting struct {
+	b gofastcore.Block
+	// n is what cleaning did to its text, counted when it is given.
+	n clean.Counts
+	// alt: the block is the note of an image's alt text (altNote).
+	alt bool
 }
+
+// count adds what cleaning did to a text that is given, or that had
+// nothing to give: a text of control characters alone. What the text
+// budget leaves out is not counted.
+func (w *walker) count(n clean.Counts) { w.res.Cleaned.Add(n) }
 
 // Walk produces the blocks of the tree under root.
 func Walk(ctx context.Context, root *dom.Node, cfg Config) (*Result, error) {
@@ -284,7 +301,7 @@ func Walk(ctx context.Context, root *dom.Node, cfg Config) (*Result, error) {
 	if root.LastChild != nil {
 		w.res.Blocks = make([]gofastcore.Block, 0, min(max(root.LastChild.End/1024, 8), 8192))
 	}
-	w.buf = w.newBuf()
+	w.buf = newBuf()
 	if len(cfg.Values) > 0 {
 		setValues(root, cfg.Values)
 	}
@@ -427,7 +444,7 @@ func (w *walker) element(n *dom.Node) {
 			w.res.Stylesheets++
 		}
 		if loadsResource(rel) {
-			if href, _ := n.Attr("href"); strings.TrimSpace(href) != "" {
+			if href, _ := n.Attr("href"); clean.TrimSpace(href) != "" {
 				kind := RefResource
 				if strings.Contains(strings.ToLower(rel), "stylesheet") {
 					kind = RefStylesheet
@@ -472,7 +489,7 @@ func (w *walker) element(n *dom.Node) {
 		w.hardFlush()
 		if w.cell == 0 {
 			w.emit(gofastcore.Block{Kind: gofastcore.KindThematicBreak, Display: n.Display,
-				Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
+				Loc: w.loc(n.Start, n.End, w.anchorOf(n))}, clean.Counts{})
 		}
 		return
 	case "img":
@@ -499,7 +516,7 @@ func (w *walker) element(n *dom.Node) {
 		// element names (archive, code, or object, a serialized applet),
 		// one plug-in whichever it names.
 		for _, attr := range [...]string{"archive", "code", "object"} {
-			if v, _ := n.Attr(attr); strings.TrimSpace(v) != "" {
+			if v, _ := n.Attr(attr); clean.TrimSpace(v) != "" {
 				w.srcRef(n, attr, RefPlugin)
 				break
 			}
@@ -573,7 +590,7 @@ func (w *walker) element(n *dom.Node) {
 		w.inline(n, 0)
 		return
 	case "form":
-		if a, _ := n.Attr("action"); strings.TrimSpace(a) != "" && !isScriptURL(a) {
+		if a, _ := n.Attr("action"); clean.TrimSpace(a) != "" && !isScriptURL(a) {
 			w.external(a, RefForm)
 		}
 		w.block(n)
@@ -623,7 +640,7 @@ func (w *walker) inline(n *dom.Node, style gofastcore.Style) {
 	href := ""
 	if n.NS == dom.HTML && n.Name == "a" {
 		href, _ = n.Attr("href")
-		href = strings.TrimSpace(href)
+		href = clean.TrimSpace(href)
 		if isNoteRef(n) {
 			text, ok := elementText(n, 64)
 			if !ok || len(text) > 64 {
@@ -740,7 +757,10 @@ func (w *walker) flush() {
 		return
 	}
 	text, display, spans := w.buf.finish()
-	if text != "" {
+	n := w.buf.takeCounts()
+	if text == "" {
+		w.count(n)
+	} else {
 		b := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Display: display, Spans: spans}
 		switch {
 		case w.heading > 0:
@@ -761,7 +781,7 @@ func (w *walker) flush() {
 			// The block is on the page its text begins on.
 			b.Loc.PageLabel = w.pageAt(w.buf.first)
 		}
-		w.emit(b)
+		w.emit(b, n)
 	}
 	w.buf.reset()
 	w.owner = nil
@@ -769,11 +789,14 @@ func (w *walker) flush() {
 }
 
 // emit appends a block if the budget allows; otherwise the walk stops.
-func (w *walker) emit(b gofastcore.Block) { w.emitBlock(b, false) }
+// n is what cleaning did to the block's text, counted if it is given.
+func (w *walker) emit(b gofastcore.Block, n clean.Counts) { w.emitBlock(waiting{b: b, n: n}) }
 
-// emitBlock is emit; alt says that b is the note of an image's alt text
-// (altNote), which is counted with the image blocks in Result.Pictures.
-func (w *walker) emitBlock(b gofastcore.Block, alt bool) {
+// emitBlock is emit; x.alt says that the block is the note of an image's
+// alt text (altNote), which is counted with the image blocks in
+// Result.Pictures.
+func (w *walker) emitBlock(x waiting) {
+	b := &x.b
 	if w.stop {
 		return
 	}
@@ -798,46 +821,33 @@ func (w *walker) emitBlock(b gofastcore.Block, alt bool) {
 			w.noteRefs[i].at = len(w.res.Blocks)
 		}
 	}
-	if alt || b.Kind == gofastcore.KindImage {
+	if x.alt || b.Kind == gofastcore.KindImage {
 		w.res.Pictures++
 	}
-	w.res.Blocks = append(w.res.Blocks, b)
+	w.count(x.n)
+	w.res.Blocks = append(w.res.Blocks, x.b)
 }
 
 func (w *walker) emitPending() {
 	if w.cell > 0 {
 		return
 	}
-	alts := w.pendingAlt
 	for i := range w.pending {
-		alt := len(alts) > 0 && alts[0] == i
-		if alt {
-			alts = alts[1:]
-		}
-		w.emitBlock(w.pending[i], alt)
+		w.emitBlock(w.pending[i])
 	}
 	w.pending = w.pending[:0]
-	w.pendingAlt = w.pendingAlt[:0]
-}
-
-// laterAlt is later for the note of an image's alt text.
-func (w *walker) laterAlt(b gofastcore.Block) {
-	if w.cell == 0 && w.buf.empty() {
-		w.emitBlock(b, true)
-		return
-	}
-	w.pendingAlt = append(w.pendingAlt, len(w.pending))
-	w.pending = append(w.pending, b)
 }
 
 // later queues a block to follow the block being read, or emits it now
-// when there is none.
-func (w *walker) later(b gofastcore.Block) {
+// when there is none. n is as emit has it.
+func (w *walker) later(b gofastcore.Block, n clean.Counts) { w.laterBlock(waiting{b: b, n: n}) }
+
+func (w *walker) laterBlock(x waiting) {
 	if w.cell == 0 && w.buf.empty() {
-		w.emit(b)
+		w.emitBlock(x)
 		return
 	}
-	w.pending = append(w.pending, b)
+	w.pending = append(w.pending, x)
 }
 
 // maxDepth is the bound on element nesting.
@@ -890,7 +900,12 @@ func (w *walker) srcdoc(n *dom.Node, doc string) {
 // href>: a srcdoc document takes its parent's, the page's or that of the
 // data: document it is in (containerRef).
 func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data bool, limit, base int) {
-	tree, err := dom.Parse(w.ctx, doc, dom.Options{MaxDepth: limit - base, XHTML: xhtml})
+	opt := dom.Options{MaxDepth: limit - base, XHTML: xhtml, Links: w.cfg.Spans}
+	if w.cell == 0 {
+		left := w.cfg.Budget.Left()
+		opt.Room = &left
+	}
+	tree, err := dom.Parse(w.ctx, doc, opt)
 	if err != nil {
 		w.stop = true
 		return
@@ -933,6 +948,12 @@ func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data b
 	w.lastHref, w.lastRef = "", ""
 	w.children(tree.Root)
 	w.softFlush()
+	if tree.Full && !w.stop && w.ctx.Err() == nil {
+		// The rows of the document take more than the budget has left:
+		// the walk ends in them, if not before.
+		w.cfg.Budget.Exhaust()
+		w.res.Cut, w.stop = true, true
+	}
 	w.frame, w.frameStart, w.frameEnd, w.frameDepth = frame, fs, fe, depth
 	w.opaque, w.dataBase = opaque, dataBase
 	w.lastHref, w.lastRef = "", ""
@@ -1030,21 +1051,23 @@ func (w *walker) code(n *dom.Node, lang string) {
 		return
 	}
 	saved := w.buf
-	w.buf = w.newBuf()
+	w.buf = newBuf()
 	w.verbatim(n)
 	b := w.buf
 	w.buf = saved
 	text, display, spans := b.verbatimText()
+	cleaned := b.takeCounts()
 	if text == "" {
+		w.count(cleaned)
 		return
 	}
 	blk := gofastcore.Block{Kind: gofastcore.KindCode, Text: text, Display: display, Spans: spans,
 		Loc: w.loc(n.Start, n.End, w.anchorOf(n)), Language: lang}
 	if w.cell > 0 {
-		w.pending = append(w.pending, blk)
+		w.pending = append(w.pending, waiting{b: blk, n: cleaned})
 		return
 	}
-	w.emit(blk)
+	w.emit(blk, cleaned)
 }
 
 // storedCode puts the text of a script or style element in the stored
@@ -1055,6 +1078,7 @@ func (w *walker) storedCode(n *dom.Node, lang, stored string) bool {
 		return false
 	}
 	var text string
+	var cleaned clean.Counts
 	if c := n.FirstChild; c != nil && c.Next == nil && c.Type == dom.TextNode && verbatimAsIs(c.Text) {
 		// One text node with nothing to drop or change, as most scripts
 		// and style sheets are: what verbatimText would give, in one copy.
@@ -1063,23 +1087,25 @@ func (w *walker) storedCode(n *dom.Node, lang, stored string) bool {
 		}
 	} else {
 		saved := w.buf
-		w.buf = w.newBuf()
+		w.buf = newBuf()
 		w.verbatim(n)
 		b := w.buf
 		w.buf = saved
 		text, _, _ = b.verbatimText()
+		cleaned = b.takeCounts()
 	}
 	if text == "" {
+		w.count(cleaned)
 		return false
 	}
 	blk := gofastcore.Block{Kind: gofastcore.KindCode, Text: text,
 		Loc: w.loc(n.Start, n.End, w.anchorOf(n)), Language: lang, Attrs: map[string]string{gofastcore.AttrStored: stored}}
-	return w.store(blk)
+	return w.store(blk, cleaned)
 }
 
 // store adds a block to the stored part, within the text budget, and
-// reports whether it did.
-func (w *walker) store(b gofastcore.Block) bool {
+// reports whether it did. n is as emit has it.
+func (w *walker) store(b gofastcore.Block, n clean.Counts) bool {
 	if w.stop {
 		return false
 	}
@@ -1087,6 +1113,7 @@ func (w *walker) store(b gofastcore.Block) bool {
 		w.res.Cut, w.stop = true, true
 		return false
 	}
+	w.count(n)
 	w.res.Stored = append(w.res.Stored, b)
 	return true
 }
@@ -1154,12 +1181,12 @@ func (b *buf) verbatimText() (string, gofastcore.Display, []gofastcore.Span) {
 // not counted.
 func (w *walker) script(n *dom.Node, srcAttrs ...string) {
 	typ, hasType := n.Attr("type")
-	typ = strings.ToLower(strings.TrimSpace(typ))
+	typ = strings.ToLower(clean.TrimSpace(typ))
 	if !hasType {
 		// No type attribute: the language attribute names one (HTML's
 		// "prepare the script element").
-		if l, _ := n.Attr("language"); strings.TrimSpace(l) != "" {
-			typ = "text/" + strings.ToLower(strings.TrimSpace(l))
+		if l, _ := n.Attr("language"); clean.TrimSpace(l) != "" {
+			typ = "text/" + strings.ToLower(clean.TrimSpace(l))
 		}
 	}
 	lang, runs := scriptLanguage(typ)
@@ -1193,7 +1220,7 @@ func (w *walker) script(n *dom.Node, srcAttrs ...string) {
 // is not run and has no language.
 func scriptLanguage(typ string) (lang string, runs bool) {
 	essence, _, _ := strings.Cut(typ, ";")
-	switch strings.TrimSpace(essence) {
+	switch clean.TrimSpace(essence) {
 	case "", "module", "application/ecmascript", "application/javascript", "application/x-ecmascript",
 		"application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0",
 		"text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4",
@@ -1215,7 +1242,7 @@ func scriptLanguage(typ string) (lang string, runs bool) {
 // It reports whether code was stored.
 func (w *walker) scriptSrc(n *dom.Node, attr, lang string) bool {
 	a, ok := attrOf(n, attr)
-	v := strings.TrimSpace(a.Value)
+	v := clean.TrimSpace(a.Value)
 	if !ok || v == "" || isScriptURL(v) {
 		return false
 	}
@@ -1266,16 +1293,19 @@ func (w *walker) itemValue(n *dom.Node) {
 		if a.Name != attr {
 			continue
 		}
-		v := w.prose(a.Value, false)
+		v, cleaned := "", clean.Counts{}
 		if attr == "href" {
 			v = cleanRef(a.Value)
+		} else {
+			v, cleaned = cleanProse(a.Value, false)
 		}
-		if strings.TrimSpace(v) == "" {
+		if clean.TrimSpace(v) == "" {
+			w.count(cleaned)
 			return
 		}
 		w.store(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: v,
 			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredStructuredData, gofastcore.AttrName: name},
-			Loc:   w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))})
+			Loc:   w.loc(a.ValStart, a.ValEnd, w.anchorOf(n))}, cleaned)
 		return
 	}
 }
@@ -1285,8 +1315,9 @@ func (w *walker) itemValue(n *dom.Node) {
 const StoredStylesheet = gofastcore.StoredStylesheet
 
 func (w *walker) comment(n *dom.Node) {
-	text := w.prose(string(n.Text), false)
+	text, cleaned := cleanProse(string(n.Text), false)
 	if text == "" {
+		w.count(cleaned)
 		return
 	}
 	// A markup comment is stored data: the page keeps it and shows it
@@ -1295,7 +1326,7 @@ func (w *walker) comment(n *dom.Node) {
 	// reviewer's comment, which is displayed) and no display reason.
 	w.later(gofastcore.Block{Kind: gofastcore.KindNote, Text: text,
 		Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMarkupComment},
-		Loc:   w.loc(n.Start, n.End, "")})
+		Loc:   w.loc(n.Start, n.End, "")}, cleaned)
 }
 
 // choices emits the options of a select as a note of type choices. An
@@ -1304,15 +1335,16 @@ func (w *walker) comment(n *dom.Node) {
 // option or optgroup, are its text.
 func (w *walker) choices(n *dom.Node) {
 	var lines []string
+	var cleaned clean.Counts
 	option := func(c *dom.Node, text []byte) {
-		t, ctl := cleanProse(string(text), true)
+		t, n := cleanProse(string(text), true)
 		if t == "" {
 			label, _ := c.Attr("label")
-			t, ctl = cleanProse(label, true)
+			t, n = cleanProse(label, true)
 		}
 		if t != "" {
 			lines = append(lines, t)
-			w.res.Controls += ctl
+			cleaned.Add(n)
 		}
 	}
 	var limited *dom.Node // an option at the limit, while what follows it is its text
@@ -1360,13 +1392,13 @@ func (w *walker) choices(n *dom.Node) {
 	if name, _ := n.Attr("name"); cleanRef(name) != "" {
 		b.Attrs[gofastcore.AttrField] = cleanRef(name)
 	}
-	w.later(b)
+	w.later(b, cleaned)
 }
 
 // input reads the value of a form control.
 func (w *walker) input(n *dom.Node) {
 	typ, _ := n.Attr("type")
-	typ = strings.ToLower(strings.TrimSpace(typ))
+	typ = strings.ToLower(clean.TrimSpace(typ))
 	switch typ {
 	case "image":
 		w.srcRef(n, "src", RefPicture)
@@ -1398,13 +1430,14 @@ func (w *walker) input(n *dom.Node) {
 		return
 	}
 	v, ok := n.Attr("value")
-	if !ok || strings.TrimSpace(v) == "" {
+	if !ok || clean.TrimSpace(v) == "" {
 		return
 	}
 	if typ == "hidden" {
 		// Form data the page sends and does not show: the stored part.
-		text := w.prose(v, true)
+		text, cleaned := cleanProse(v, true)
 		if text == "" {
+			w.count(cleaned)
 			return
 		}
 		attrs := map[string]string{gofastcore.AttrStored: gofastcore.StoredFormField}
@@ -1412,7 +1445,7 @@ func (w *walker) input(n *dom.Node) {
 			attrs[gofastcore.AttrField] = cleanRef(name)
 		}
 		w.store(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Attrs: attrs,
-			Loc: w.loc(n.Start, n.End, w.anchorOf(n))})
+			Loc: w.loc(n.Start, n.End, w.anchorOf(n))}, cleaned)
 		return
 	}
 	w.field(n, v, dom.Normal)
@@ -1421,10 +1454,12 @@ func (w *walker) input(n *dom.Node) {
 // field emits the value of a form control as a paragraph that names the
 // control.
 func (w *walker) field(n *dom.Node, value string, ws dom.WS) {
-	b := w.newBuf()
+	b := newBuf()
 	b.add(value, ws, n.Display, false)
 	text, display, spans := b.finish()
+	cleaned := b.takeCounts()
 	if text == "" {
+		w.count(cleaned)
 		return
 	}
 	blk := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Display: display, Spans: spans,
@@ -1432,7 +1467,7 @@ func (w *walker) field(n *dom.Node, value string, ws dom.WS) {
 	if name, _ := n.Attr("name"); cleanRef(name) != "" {
 		blk.Attrs = map[string]string{gofastcore.AttrField: cleanRef(name)}
 	}
-	w.later(blk)
+	w.later(blk, cleaned)
 }
 
 // activeAttrs counts event handler attributes and javascript: and
@@ -1464,22 +1499,24 @@ func (w *walker) attrCode(n *dom.Node, name, value string, start, end int, lang 
 	if w.stop {
 		return
 	}
-	b := w.newBuf()
+	b := newBuf()
 	b.add(value, dom.Pre, 0, true)
 	text, _, _ := b.verbatimText()
+	cleaned := b.takeCounts()
 	if text == "" {
+		w.count(cleaned)
 		return
 	}
 	w.store(gofastcore.Block{Kind: gofastcore.KindCode, Text: text, Language: lang,
 		Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: cleanRef(name)},
-		Loc:   w.loc(start, end, w.anchorOf(n))})
+		Loc:   w.loc(start, end, w.anchorOf(n))}, cleaned)
 }
 
 // srcRef counts a resource of the given kind the element loads from
 // elsewhere, or gives in a data: address (see external).
 func (w *walker) srcRef(n *dom.Node, attr string, kind Ref) {
 	v, ok := n.Attr(attr)
-	v = strings.TrimSpace(v)
+	v = clean.TrimSpace(v)
 	if !ok || v == "" || isScriptURL(v) {
 		return
 	}
@@ -1495,7 +1532,7 @@ func (w *walker) external(ref string, kind Ref) {
 		w.res.Inline[kind]++
 		return
 	}
-	if r, ok := w.containerRef(strings.TrimSpace(ref)); ok && w.cfg.Internal != nil && w.cfg.Internal(r) {
+	if r, ok := w.containerRef(clean.TrimSpace(ref)); ok && w.cfg.Internal != nil && w.cfg.Internal(r) {
 		return
 	}
 	if hasScheme(ref, "cid") || hasScheme(ref, "mid") {

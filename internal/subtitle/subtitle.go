@@ -6,7 +6,6 @@ package subtitle
 import (
 	"bytes"
 	"context"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
@@ -15,6 +14,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/entity"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
+	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // MaxText bounds the text of one cue or block: past it the text is cut,
@@ -69,8 +69,10 @@ type Item struct {
 	// Voices are the names of the WebVTT voices of the cue, in order, each
 	// once.
 	Voices []string
-	// Controls counts the control characters dropped from the text.
-	Controls int
+	// Cleaned counts what cleaning did to the text, the identifier and
+	// the timing line: the control characters dropped, and the code
+	// points from U+0080 to U+009F read as windows-1252 characters.
+	Cleaned clean.Counts
 	// Replaced counts the character references to no character (&#0;, a
 	// surrogate, a number past U+10FFFF) read as U+FFFD, in the text and
 	// the voices.
@@ -82,31 +84,41 @@ type Item struct {
 	Deep bool
 }
 
+// Value is a string of the header, cleaned (CleanLines).
+type Value struct {
+	Text string
+	// Raw is the text as decoded that gave it, and Cleaned what cleaning
+	// it did: for a user that gives only its first bytes to count those.
+	Raw     []byte
+	Cleaned clean.Counts
+}
+
 // Field is a WebVTT header line of the form "Key: value".
-type Field struct{ Key, Value string }
+type Field struct {
+	Key string
+	Value
+}
 
 // Header is what a WebVTT file says before its first cue.
 type Header struct {
 	// Signature says that the file begins with the WebVTT signature.
 	Signature bool
 	// Text is what follows WEBVTT on the first line, trimmed, and the
-	// header lines that are not "Key: value", one per line; once longer
-	// than MaxHeader, the later lines are left out.
-	Text string
+	// header lines that are not "Key: value"; once longer than MaxHeader
+	// together, the later lines are left out.
+	Text []Value
 	// Fields are the header lines "Key: value", in order.
 	Fields []Field
 	// Regions are the REGION definitions, as written.
-	Regions []string
-	// Controls counts the control characters dropped from the header.
-	Controls int
+	Regions []Value
 }
 
 // line is one line of the text.
 type line struct {
 	raw        []byte // as decoded, without its end
-	text       []byte // control characters but tab dropped
+	text       []byte // cleaned (dropControls)
 	start, end int    // offsets of the line, its end not included
-	controls   int
+	cleaned    clean.Counts
 }
 
 func (l *line) blank() bool { return len(bytes.TrimSpace(l.text)) == 0 }
@@ -162,15 +174,46 @@ func (r *reader) next() (line, bool) {
 		}
 	}
 	l := line{raw: r.src[s:e], start: s, end: e}
-	l.text = dropControls(l.raw, &l.controls)
+	l.text = dropControls(l.raw, &l.cleaned)
 	return l, true
 }
 
 func (r *reader) unread(l line) { r.back = &l }
 
+// CleanLines is the cleaning of a value of the header: its lines without
+// their control characters but tab and their trailing white space, code
+// points from U+0080 to U+009F read as windows-1252 characters, joined
+// with line feeds and trimmed. It returns the counts of what it did.
+func CleanLines(raw string) (string, clean.Counts) {
+	var n clean.Counts
+	var out []byte
+	r := &reader{ctx: context.Background(), src: []byte(raw)}
+	for first := true; ; first = false {
+		l, ok := r.next()
+		if !ok {
+			break
+		}
+		if !first {
+			out = append(out, '\n')
+		}
+		out = append(out, bytes.TrimRight(l.text, " \t")...)
+		n.Add(l.cleaned)
+	}
+	return string(bytes.TrimSpace(out)), n
+}
+
+func value(raw []byte) Value {
+	v := Value{Raw: raw}
+	v.Text, v.Cleaned = CleanLines(string(raw))
+	return v
+}
+
 // dropControls returns src without its control characters other than
-// tab, counted in *n: src itself when it has none.
-func dropControls(src []byte, n *int) []byte {
+// tab, and with its code points from U+0080 to U+009F read as the
+// windows-1252 characters of their values, or U+FFFD for the five that
+// have none (core's rule, clean.AppendCounts), all counted in *n: src
+// itself when it has none of these.
+func dropControls(src []byte, n *clean.Counts) []byte {
 	var dst []byte
 	from := 0
 	for i := 0; i < len(src); {
@@ -186,8 +229,14 @@ func dropControls(src []byte, n *int) []byte {
 			i++
 			continue
 		}
-		*n++
 		dst = append(dst, src[from:i]...)
+		if w == 2 {
+			var m clean.Counts
+			dst, m = clean.AppendCounts(dst, src[i:i+w], clean.Verbatim)
+			n.Add(m)
+		} else {
+			n.Removed++
+		}
 		i += w
 		from = i
 	}
@@ -207,7 +256,7 @@ func SRT(ctx context.Context, src []byte, yield func(*Item) bool) error {
 		body    []byte // the cue's text, markup and all
 		hasText bool
 		blank   bool // blank lines since the last line of text
-		ctrl    int
+		cleaned clean.Counts
 		over    bool // lines past MaxText left out of body
 	)
 	b := newBuilder()
@@ -225,11 +274,12 @@ func SRT(ctx context.Context, src []byte, yield func(*Item) bool) error {
 		} else {
 			b.text(body)
 		}
-		it.Controls = ctrl + b.controls()
+		it.Cleaned = cleaned
+		it.Cleaned.Add(b.counts())
 		it.Replaced = b.replaced
 		it.Text, it.Spans, it.Cut = b.finish()
 		it.Cut = it.Cut || over
-		body, hasText, blank, ctrl, over = body[:0], false, false, 0, false
+		body, hasText, blank, cleaned, over = body[:0], false, false, clean.Counts{}, false
 		return yield(it)
 	}
 	for {
@@ -256,13 +306,15 @@ func SRT(ctx context.Context, src []byte, yield func(*Item) bool) error {
 			if num != nil {
 				cur.Start = num.start
 				cur.ID = string(trimNumber(num.text))
+				cleaned.Add(num.cleaned)
 			}
+			cleaned.Add(l.cleaned)
 			cur.Begin, cur.Finish, cur.Settings, cur.TimingOK = timing(l.text)
 			continue
 		}
 		if l.blank() {
 			blank = hasText
-			ctrl += l.controls // counted with the next item
+			cleaned.Add(l.cleaned) // counted with the next item
 			continue
 		}
 		if cur == nil {
@@ -279,10 +331,10 @@ func SRT(ctx context.Context, src []byte, yield func(*Item) bool) error {
 			// A line's trailing white space is not text, as in a text
 			// file.
 			body = append(body, bytes.TrimRight(l.text, " \t")...)
+			cleaned.Add(l.cleaned)
 		} else {
 			over = true
 		}
-		ctrl += l.controls
 		hasText, blank = true, false
 		cur.End = l.end
 	}
@@ -296,7 +348,7 @@ func SRT(ctx context.Context, src []byte, yield func(*Item) bool) error {
 // trimNumber trims white space and U+FEFF around a number line: files
 // joined from others carry a byte order mark before a cue number.
 func trimNumber(b []byte) []byte {
-	return bytes.TrimFunc(b, func(r rune) bool { return r == 0xFEFF || unicode.IsSpace(r) })
+	return bytes.TrimFunc(b, func(r rune) bool { return r == 0xFEFF || clean.IsSpace(r) })
 }
 
 // isNumber reports whether a line is a cue number: digits, with white
@@ -324,11 +376,16 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 	if l, ok := r.next(); ok {
 		if rest, ok := signature(l.raw); ok {
 			h.Signature = true
-			text := bytes.TrimSpace(dropControls(rest, &h.Controls))
-			if len(text) > MaxHeader {
-				text = text[:MaxHeader+1]
+			size := 0 // of the text so far
+			add := func(v Value) {
+				// Past MaxHeader the rest is left out: the text is
+				// longer than the bound, and is cut there when used.
+				if v.Text != "" && size <= MaxHeader {
+					h.Text = append(h.Text, v)
+					size += len(v.Text) + 1
+				}
 			}
-			text = append([]byte(nil), text...)
+			add(value(rest))
 			// The header: lines up to the first empty one, or to one
 			// with an arrow, which begins a cue.
 			for {
@@ -340,26 +397,18 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 					r.unread(l)
 					break
 				}
-				h.Controls += l.controls
-				if k, v, ok := field(l.text); ok {
-					h.Fields = append(h.Fields, Field{k, v})
-				} else if t := bytes.TrimSpace(l.text); len(t) > 0 && len(text) <= MaxHeader {
-					// Past MaxHeader the rest is left out: the text
-					// is longer than the bound, and is cut there
-					// when used.
-					if len(text) > 0 {
-						text = append(text, '\n')
-					}
-					text = append(text, t[:min(len(t), MaxHeader+1)]...)
+				if k, v, ok := field(l.raw); ok {
+					h.Fields = append(h.Fields, Field{k, value(v)})
+				} else {
+					add(value(l.raw))
 				}
 			}
-			h.Text = string(text)
 		} else {
 			r.unread(l)
 		}
 	}
 	var body []byte
-	ctrl := 0 // of blank lines, counted with the next item
+	var cleaned clean.Counts // of blank lines too, counted with the next item
 	b := newBuilder()
 	for {
 		l, ok := r.next()
@@ -367,7 +416,7 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 			break
 		}
 		if l.blank() {
-			ctrl += l.controls
+			cleaned.Add(l.cleaned)
 			continue
 		}
 		it := &Item{Start: l.start, End: l.end}
@@ -378,7 +427,7 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 			if !n.blank() && n.timing() {
 				t = &n
 				it.ID = string(bytes.TrimSpace(l.text))
-				ctrl += l.controls
+				cleaned.Add(l.cleaned)
 			} else {
 				r.unread(n)
 			}
@@ -393,7 +442,6 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 			for {
 				n, ok := r.next()
 				if !ok || n.empty() {
-					ctrl += n.controls
 					return
 				}
 				if n.timing() {
@@ -406,23 +454,24 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 				lines++
 				if len(body) <= MaxText {
 					body = append(body, bytes.TrimRight(n.text, " \t")...)
+					cleaned.Add(n.cleaned)
 				} else {
 					over = true
 				}
-				ctrl += n.controls
 				it.End = n.end
 			}
 		}
 		if t != nil {
 			it.Kind = Cue
 			it.Begin, it.Finish, it.Settings, it.TimingOK = timing(t.text)
+			cleaned.Add(t.cleaned)
 			add()
 			it.Deep = vttText(body, b, &it.Voices, maxDepth)
 		} else {
 			first := l.text
 			lines = 1
 			body = append(body, first...)
-			ctrl += l.controls
+			cleaned.Add(l.cleaned)
 			add()
 			switch {
 			case keyword(first, "NOTE", false):
@@ -433,21 +482,21 @@ func VTT(ctx context.Context, src []byte, maxDepth int, yield func(*Item) bool) 
 				b.verbatim(body[len(first):])
 			case keyword(first, "REGION", true):
 				if t := bytes.TrimSpace(body[len(first):]); len(t) > 0 && len(t) < MaxText {
-					h.Regions = append(h.Regions, string(t))
+					h.Regions = append(h.Regions, value(src[l.end:it.End]))
 				}
-				h.Controls += ctrl
-				ctrl = 0
+				cleaned = clean.Counts{}
 				continue
 			default:
 				it.Kind = Stray
 				b.text(body)
 			}
 		}
-		it.Controls = ctrl + b.controls()
+		it.Cleaned = cleaned
+		it.Cleaned.Add(b.counts())
 		it.Replaced = b.replaced
 		it.Text, it.Spans, it.Cut = b.finish()
 		it.Cut = it.Cut || over
-		ctrl = 0
+		cleaned = clean.Counts{}
 		if !yield(it) {
 			return h, nil
 		}
@@ -484,17 +533,17 @@ func keyword(first []byte, w string, alone bool) bool {
 
 // field reads a header line "Key: value": a key of letters, digits, "-",
 // "_" or ".".
-func field(b []byte) (string, string, bool) {
+func field(b []byte) (string, []byte, bool) {
 	i := bytes.IndexByte(b, ':')
 	if i <= 0 || i > 64 {
-		return "", "", false
+		return "", nil, false
 	}
 	for _, c := range b[:i] {
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
-			return "", "", false
+			return "", nil, false
 		}
 	}
-	return string(b[:i]), string(bytes.TrimSpace(b[i+1:])), true
+	return string(b[:i]), b[i+1:], true
 }
 
 // timing reads a timing line "start --> end settings". The timings are
@@ -571,13 +620,14 @@ func digits(b []byte) bool {
 // builder makes the text of an item and its spans, with core's
 // blocktext.Builder: white space kept as written (a line's trailing white
 // space is already left out), ligatures written as letters, control
-// characters dropped and counted, spans opened and closed around their
+// characters dropped and code points from U+0080 to U+009F read as
+// windows-1252 characters, both counted, spans opened and closed around their
 // text, the text cut at MaxText. One builder serves the items of a file.
 type builder struct {
 	t        blocktext.Builder
 	cut      bool
-	removed  int // t.Removed when the item began
-	replaced int // character references read as U+FFFD
+	before   clean.Counts // what t had counted when the item began
+	replaced int          // character references read as U+FFFD
 }
 
 func newBuilder() *builder {
@@ -588,12 +638,12 @@ func newBuilder() *builder {
 
 // reset readies the builder for the next item, after finish.
 func (w *builder) reset() {
-	w.cut, w.removed, w.replaced = false, w.t.Removed, 0
+	w.cut, w.before, w.replaced = false, warn.Built(&w.t), 0
 	w.t.Flags, w.t.KeepIndent = clean.Ligatures, false
 }
 
-// controls returns the control characters dropped from the item's text.
-func (w *builder) controls() int { return w.t.Removed - w.removed }
+// counts returns what cleaning did to the item's text.
+func (w *builder) counts() clean.Counts { return warn.Since(&w.t, w.before) }
 
 // text appends text that has no markup, up to MaxText.
 func (w *builder) text(p []byte) {

@@ -3,6 +3,7 @@ package gofasthtml
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestMarkdownReferencesLinear(t *testing.T) {
 		}
 		// HTML bytes per byte of Markdown: a use of six bytes ("[a] x ")
 		// is some thirty of HTML.
-		h := d.Render(1 << 30)
+		h := d.Render(1<<30, math.MaxInt64)
 		if r := float64(len(h.B)) / float64(len(src)); r > 16 {
 			t.Errorf("%s: %d bytes of HTML for %d of Markdown (%.0f a byte)", c.name, len(h.B), len(src), r)
 			continue

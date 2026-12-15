@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/rfc822"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 )
@@ -138,7 +139,7 @@ func (a *mhtmlArchive) split(body []byte, boundary string, depth, maxParts int) 
 // compared with the parts' resolved locations, or failing that the
 // address as written.
 func (a *mhtmlArchive) find(ref string) (int, bool) {
-	ref = strings.TrimSpace(ref)
+	ref = cleanAddress(ref)
 	if ref == "" {
 		return 0, false
 	}
@@ -225,7 +226,7 @@ func (a *mhtmlArchive) data(p *mpart) ([]byte, bool) {
 		// The part is read undecoded: what it holds may be read wrong, a
 		// warning (as go-fast-email gives it).
 		a.repairedAt(gofastcore.SeverityWarning, "parts declare a transfer encoding that is not base64, quoted-printable, 7bit, 8bit or binary; their bytes were taken as they are")
-		name := blocksLabel(p.cte)
+		name := clean.Label(p.cte)
 		for len(name) > 64 {
 			_, n := utf8.DecodeLastRuneInString(name)
 			name = name[:len(name)-n]
@@ -268,7 +269,7 @@ func fieldValue(h rfc822.Header, name string) string {
 	if !ok {
 		return ""
 	}
-	return strings.TrimSpace(string(v))
+	return clean.TrimSpace(string(v))
 }
 
 // isMHTML reports whether src begins with the header of an MHTML file
@@ -292,14 +293,14 @@ func isMHTML(src []byte) bool {
 // X" (quoted, as Internet Explorer writes it) names, and whether it is
 // one.
 func savedBy(from string) (string, bool) {
-	from = strings.TrimSpace(from)
+	from = clean.TrimSpace(from)
 	if len(from) >= 2 && (from[0] == '<' && from[len(from)-1] == '>' || from[0] == '"' && from[len(from)-1] == '"') {
 		from = from[1 : len(from)-1]
 	}
 	if len(from) <= 9 || !strings.EqualFold(from[:9], "saved by ") {
 		return "", false
 	}
-	return strings.TrimSpace(from[9:]), true
+	return clean.TrimSpace(from[9:]), true
 }
 
 var wordDecoder = &mime.WordDecoder{CharsetReader: func(label string, r io.Reader) (io.Reader, error) {
@@ -464,7 +465,7 @@ func (e *Extractor) mhtml(ctx context.Context, doc *gofastcore.Document, src []b
 		} else {
 			shown[root] = false // listed with the rest
 			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText,
-				fmt.Sprintf("the file holds no HTML page; its first part is %s", blocksLabel(rp.mediatype[:min(len(rp.mediatype), 100)])))
+				fmt.Sprintf("the file holds no HTML page; its first part is %s", clean.Label(rp.mediatype[:min(len(rp.mediatype), 100)])))
 		}
 		part.Finish()
 	} else if root >= 0 {
@@ -526,7 +527,7 @@ func (e *Extractor) mhtml(ctx context.Context, doc *gofastcore.Document, src []b
 	if res != nil {
 		doc.Metadata = res.Meta
 	}
-	mhtmlMetadata(&doc.Metadata, h, baseRef)
+	mhtmlMetadata(&doc.Metadata, h, baseRef, &t.cleaned)
 	doc.Parts = append(doc.Parts, part)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -590,8 +591,8 @@ func newPart(h rfc822.Header, body []byte) mpart {
 	}
 	cte, _ := rfc822.ParamsRelaxed([]byte(fieldValue(h, "Content-Transfer-Encoding")))
 	return mpart{mediatype: mt, params: params, cte: cte,
-		location: cleanLine(fieldValue(h, "Content-Location")),
-		id:       cleanLine(strings.Trim(fieldValue(h, "Content-ID"), "<> \t")),
+		location: cleanAddress(fieldValue(h, "Content-Location")),
+		id:       cleanAddress(strings.Trim(fieldValue(h, "Content-ID"), "<> \t")),
 		body:     body}
 }
 
@@ -599,10 +600,12 @@ func newPart(h rfc822.Header, body []byte) mpart {
 // metadata says: the page's title, else the Subject (the title the
 // browser wrote); the Date as Created; the program in a From field
 // "<Saved by X>" as Application; the page's address and every header
-// field in Extra under its lowercase name.
-func mhtmlMetadata(md *gofastcore.Metadata, h rfc822.Header, location string) {
+// field in Extra under its lowercase name. What cleaning did to the
+// fields is added to *cleaned.
+func mhtmlMetadata(md *gofastcore.Metadata, h rfc822.Header, location string, cleaned *clean.Counts) {
 	if md.Title == "" {
-		md.Title = gofastcore.ExpandLigatures(cleanLine(headerText(fieldValue(h, "Subject"))))
+		title, _ := cleanLine(headerText(fieldValue(h, "Subject")))
+		md.Title = gofastcore.ExpandLigatures(title)
 	}
 	if md.Created.IsZero() {
 		if t, err := mail.ParseDate(fieldValue(h, "Date")); err == nil {
@@ -610,11 +613,13 @@ func mhtmlMetadata(md *gofastcore.Metadata, h rfc822.Header, location string) {
 		}
 	}
 	if app, ok := savedBy(fieldValue(h, "From")); md.Application == "" && ok && app != "" {
-		md.Application = cleanLine(app)
+		md.Application, _ = cleanLine(app)
 	}
 	for _, f := range h {
 		key := strings.ToLower(f.Name)
-		v := cleanLine(headerText(strings.TrimSpace(string(f.Value))))
+		// The title and the program above are fields too: counted here,
+		// once.
+		v, n := cleanLine(headerText(clean.TrimSpace(string(f.Value))))
 		if key == "" || v == "" {
 			continue
 		}
@@ -624,6 +629,7 @@ func mhtmlMetadata(md *gofastcore.Metadata, h rfc822.Header, location string) {
 		if old, ok := md.Extra[key]; ok {
 			v = old + "\n" + v
 		}
+		cleaned.Add(n)
 		md.Extra[key] = v
 	}
 	if location != "" {
@@ -631,21 +637,33 @@ func mhtmlMetadata(md *gofastcore.Metadata, h rfc822.Header, location string) {
 			md.Extra = map[string]string{}
 		}
 		if _, ok := md.Extra["url"]; !ok {
-			md.Extra["url"] = cleanLine(location)
+			md.Extra["url"] = cleanAddress(location)
 		}
 	}
 }
 
-// cleanLine drops control characters and makes the text valid UTF-8.
-func cleanLine(s string) string {
+// cleanLine cleans a header field's value: valid UTF-8, its control
+// characters dropped (tabs and line ends with them, which are not
+// counted), its code points from U+0080 to U+009F read as windows-1252
+// characters (appendC1). It returns the counts of what that did.
+func cleanLine(s string) (string, clean.Counts) {
+	var n clean.Counts
 	s = strings.ToValidUTF8(s, "\uFFFD")
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7F || r >= 0x80 && r < 0xA0 {
+	if !hasControl(s) && !strings.ContainsAny(s, "\t\n") {
+		return s, n
+	}
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
 			return -1
 		}
 		return r
 	}, s)
+	return string(dropControls(nil, []byte(s), &n)), n
 }
+
+// cleanAddress is cleanLine for an address or an id, whose cleaning is not
+// counted: an id and a reference to it are cleaned alike (blocks.CleanRef).
+func cleanAddress(s string) string { return blocks.CleanRef(strings.ToValidUTF8(s, "\uFFFD")) }
 
 // styling reports whether a media type is styling: a style sheet or a
 // font. Such parts are not listed, as an EPUB's style sheets are not.

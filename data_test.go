@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // dataDoc extracts src named name and checks the document.
@@ -243,7 +244,7 @@ func FuzzData(f *testing.F) {
 					if bl.Language != format {
 						t.Fatalf("block %d: %v", i, bl.Attrs)
 					}
-					n := 0
+					var n clean.Counts
 					if got := cleanCode(b[l.Offset:end], &n); exact && got != bl.Text {
 						t.Fatalf("block %d: %q at its location, text %q", i, got, bl.Text)
 					}

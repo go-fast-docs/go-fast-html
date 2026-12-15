@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // colorNames are the named colours of CSS Color Module Level 4 (section
@@ -47,7 +49,7 @@ var colorFuncs = map[string]bool{"rgb": true, "rgba": true, "hsl": true, "hsla":
 // #rgba and #rrggbbaa carry their alpha; a colour function its "/ alpha"
 // or fourth argument.
 func Alpha(s string) (float64, bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ToLower(clean.TrimSpace(s))
 	switch {
 	case s == "transparent":
 		return 0, true
@@ -75,9 +77,9 @@ func Alpha(s string) (float64, bool) {
 		args := s[i+1 : len(s)-1]
 		var a string
 		if j := strings.LastIndexByte(args, '/'); j >= 0 {
-			a = strings.TrimSpace(args[j+1:])
+			a = clean.TrimSpace(args[j+1:])
 		} else if parts := strings.Split(args, ","); len(parts) == 4 {
-			a = strings.TrimSpace(parts[3])
+			a = clean.TrimSpace(parts[3])
 		} else {
 			return 1, true
 		}
@@ -89,7 +91,7 @@ func Alpha(s string) (float64, bool) {
 	}
 	namesOnce.Do(func() {
 		names = map[string]bool{}
-		for _, n := range strings.Fields(colorNames) {
+		for _, n := range clean.Fields(colorNames) {
 			names[n] = true
 		}
 	})

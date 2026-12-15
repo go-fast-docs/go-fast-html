@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 )
 
@@ -21,11 +22,12 @@ func (w *walker) math(n *dom.Node) {
 		w.inline(n, 0)
 		return
 	}
-	if d, _ := n.Attr("display"); strings.EqualFold(strings.TrimSpace(d), "block") && w.cell == 0 {
+	if d, _ := n.Attr("display"); strings.EqualFold(clean.TrimSpace(d), "block") && w.cell == 0 {
 		w.hardFlush()
-		w.emit(gofastcore.Block{Kind: gofastcore.KindFormula, Text: w.prose(tex, false), Display: n.Display,
+		text, cleaned := cleanProse(tex, false)
+		w.emit(gofastcore.Block{Kind: gofastcore.KindFormula, Text: text, Display: n.Display,
 			Attrs: map[string]string{gofastcore.AttrNotation: gofastcore.NotationLaTeX},
-			Loc:   w.loc(n.Start, n.End, w.anchorOf(n))})
+			Loc:   w.loc(n.Start, n.End, w.anchorOf(n))}, cleaned)
 		w.emitPending()
 		return
 	}
@@ -45,9 +47,9 @@ func texAnnotation(n *dom.Node) string {
 			}
 			if c.Name == "annotation" {
 				enc, _ := c.Attr("encoding")
-				switch strings.ToLower(strings.TrimSpace(enc)) {
+				switch strings.ToLower(clean.TrimSpace(enc)) {
 				case "application/x-tex", "application/x-latex", "tex", "latex":
-					found = strings.TrimSpace(string(textOf(c)))
+					found = clean.TrimSpace(string(textOf(c)))
 					return found != ""
 				}
 				continue

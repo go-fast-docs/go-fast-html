@@ -1,9 +1,13 @@
 package md
 
 import (
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/go-fast-docs/go-fast-core"
 )
 
 // seg maps a stretch [h, hEnd) of the HTML to the Markdown. A linear
@@ -18,8 +22,9 @@ type seg struct {
 type HTML struct {
 	B    []byte
 	segs []seg
-	// Cut reports that rendering stopped at the size limit.
-	Cut bool
+	// Cut reports that rendering stopped at the size limit, and Full that
+	// it stopped at a row there was no room for (Doc.Render).
+	Cut, Full bool
 	// Replaced counts the character references to no character (&#0;, a
 	// surrogate, a number past U+10FFFF) read as U+FFFD.
 	Replaced int
@@ -65,6 +70,12 @@ type renderer struct {
 	limit int
 	spec  bool
 	gfm   bool
+	// room is what is left of the text budget for the rows of tables
+	// (Doc.Render), and plain says that it can be counted: no raw HTML
+	// was written, in which a table may be read in a way of its own, and
+	// what is written is no footnote.
+	room  int64
+	plain bool
 	// The footnotes: the definitions, the labels defined, and the number
 	// of each label referred to, in the order of the first references.
 	notes     []*block
@@ -83,22 +94,24 @@ type renderer struct {
 	srcOf func(int) int
 }
 
-// Render writes the document as HTML, stopping before limit bytes. Link
-// and image addresses are written as the source has them.
-func (d *Doc) Render(limit int) *HTML { return d.render(limit, false, d.GFM) }
+// Render writes the document as HTML, stopping before limit bytes, and at
+// the first row of a table that the text budget has no room for, room
+// being what is left of it (HTML.Full): no row after it is read. Link and
+// image addresses are written as the source has them.
+func (d *Doc) Render(limit int, room int64) *HTML { return d.render(limit, room, false, d.GFM) }
 
 // RenderSpec writes the document as the CommonMark reference renderer
 // does, with addresses percent-encoded and the inline extensions of GFM
 // off, for comparison with the CommonMark spec.
-func (d *Doc) RenderSpec() *HTML { return d.render(1<<30, true, false) }
+func (d *Doc) RenderSpec() *HTML { return d.render(1<<30, math.MaxInt64, true, false) }
 
 // RenderSpecGFM is Render with addresses percent-encoded, as the GFM
 // reference renderer (cmark-gfm) writes them, for comparison with the
 // GFM spec.
-func (d *Doc) RenderSpecGFM() *HTML { return d.render(1<<30, true, d.GFM) }
+func (d *Doc) RenderSpecGFM() *HTML { return d.render(1<<30, math.MaxInt64, true, d.GFM) }
 
-func (d *Doc) render(limit int, spec, gfm bool) *HTML {
-	r := &renderer{src: d.src, o: &HTML{Replaced: d.replaced}, refs: d.refs, limit: limit, spec: spec, gfm: gfm}
+func (d *Doc) render(limit int, room int64, spec, gfm bool) *HTML {
+	r := &renderer{src: d.src, o: &HTML{Replaced: d.replaced}, refs: d.refs, limit: limit, room: room, plain: true, spec: spec, gfm: gfm}
 	if gfm {
 		r.notes = d.notes
 		if len(d.notes) > 0 {
@@ -109,6 +122,7 @@ func (d *Doc) render(limit int, spec, gfm bool) *HTML {
 		}
 	}
 	r.block(d.root, false)
+	r.plain = false
 	r.footnotes()
 	return r.o
 }
@@ -141,7 +155,19 @@ func (r *renderer) dest(s string) string {
 	return s
 }
 
+// seg records s, the list of them doubled where it has no room: a table
+// of small rows has several a row.
+func (r *renderer) seg(s seg) {
+	if len(r.o.segs) == cap(r.o.segs) {
+		r.o.segs = slices.Grow(r.o.segs, max(len(r.o.segs), 8))
+	}
+	r.o.segs = append(r.o.segs, s)
+}
+
 func (r *renderer) full() bool {
+	if r.o.Full {
+		return true
+	}
 	if len(r.o.B) >= r.limit {
 		r.o.Cut = true
 		return true
@@ -153,13 +179,13 @@ func (r *renderer) full() bool {
 func (r *renderer) gen(s string, m, mEnd int) {
 	h := len(r.o.B)
 	r.o.B = append(r.o.B, s...)
-	r.o.segs = append(r.o.segs, seg{h, len(r.o.B), m, mEnd, false})
+	r.seg(seg{h, len(r.o.B), m, mEnd, false})
 	r.o.B = append(r.o.B, '\n')
 }
 
 // span records that what was written since h stands for [m, mEnd).
 func (r *renderer) span(h, m, mEnd int) {
-	r.o.segs = append(r.o.segs, seg{h, len(r.o.B), m, mEnd, false})
+	r.seg(seg{h, len(r.o.B), m, mEnd, false})
 	r.o.B = append(r.o.B, '\n')
 }
 
@@ -178,7 +204,7 @@ func (r *renderer) inlineBlock(b *block, open, close string) {
 		r.o.B = append(r.o.B, `<input type="checkbox" checked="" disabled="" /> `...)
 	}
 	content := strings.Trim(b.content, " \t\n")
-	m := newSrcMap(b.content, b.lineAt, b.cut)
+	m := newSrcMap(b.content, b, b.cut)
 	if m == nil {
 		r.inline(content)
 		r.o.B = append(r.o.B, close...)
@@ -203,7 +229,7 @@ func (r *renderer) at(m int) {
 		return
 	}
 	if h := len(r.o.B); h > r.st.h {
-		r.o.segs = append(r.o.segs, seg{r.st.h, h, r.st.m, m, false})
+		r.seg(seg{r.st.h, h, r.st.m, m, false})
 		r.st.h, r.st.m = h, m
 	}
 }
@@ -293,10 +319,11 @@ func (r *renderer) block(b *block, tight bool) {
 		r.o.B = append(r.o.B, "</code></pre>"...)
 		r.span(h, b.start, b.end)
 	case kHTML:
+		r.plain = false
 		for _, l := range b.lines {
 			h := len(r.o.B)
 			r.o.B = append(r.o.B, l.text...)
-			r.o.segs = append(r.o.segs, seg{h, len(r.o.B), l.off, l.off + len(l.text), true})
+			r.seg(seg{h, len(r.o.B), l.off, l.off + len(l.text), true})
 			r.o.B = append(r.o.B, '\n')
 		}
 	case kHR:
@@ -306,15 +333,26 @@ func (r *renderer) block(b *block, tight bool) {
 		// kept the lines (a row's place); the rest of the table for the
 		// table's start and end.
 		h := len(r.o.B)
-		rowed := len(b.lineAt) == len(b.rows)+1 // the delimiter row too
+		rowed := len(b.lineAt) == b.rows+1 // the delimiter row too
 		r.o.B = append(r.o.B, "<table><thead>"...)
 		if rowed {
 			// The table begins at its first line, past any link reference
 			// definitions the paragraph began with.
-			r.o.segs = append(r.o.segs, seg{h, len(r.o.B), b.lineAt[0][0], b.lineAt[0][0], false})
+			first, _ := b.line(0)
+			r.seg(seg{h, len(r.o.B), first, first, false})
 		}
 		last := b.start
-		for i, row := range b.rows {
+		if r.plain {
+			r.room -= gofastcore.BlockCost
+		}
+		for i, rest := 0, b.content; i < b.rows; i++ {
+			var line string
+			line, rest, _ = strings.Cut(rest, "\n")
+			if i == 0 {
+				_, rest, _ = strings.Cut(rest, "\n") // the delimiter row
+			}
+			row := cells(line)
+			row = row[:min(len(row), b.cols)]
 			if i == 1 {
 				r.o.B = append(r.o.B, "</thead><tbody>"...)
 			}
@@ -331,7 +369,7 @@ func (r *renderer) block(b *block, tight bool) {
 			var starts []int
 			var drops [][]int
 			if rowed {
-				at = b.lineAt[i+min(i, 1)] // past the delimiter row
+				at[0], at[1] = b.line(i + min(i, 1)) // past the delimiter row
 				starts, drops = r.cellsIn(at, row)
 				if starts != nil {
 					r.st.on, r.st.h, r.st.m = true, rh, at[0]
@@ -354,7 +392,7 @@ func (r *renderer) block(b *block, tight bool) {
 				r.o.B = append(r.o.B, "</"+cell+">"...)
 			}
 			if r.spec {
-				for range len(b.rows[0]) - len(row) {
+				for range b.cols - len(row) {
 					r.o.B = append(r.o.B, "<td></td>"...)
 				}
 			}
@@ -364,19 +402,25 @@ func (r *renderer) block(b *block, tight bool) {
 					r.at(at[1])
 					r.st.on, r.srcOf = false, nil
 				} else {
-					r.o.segs = append(r.o.segs, seg{rh, len(r.o.B), at[0], at[1], false})
+					r.seg(seg{rh, len(r.o.B), at[0], at[1], false})
 				}
 				last = at[1]
 			}
 			// A line break outside the row's segment, so that the end of
 			// its tr maps to the end of its line, not the next row's start.
 			r.o.B = append(r.o.B, '\n')
+			// A row takes RowCost and CellCost for each column of the
+			// grid, its cells' text besides (warn.RowFit).
+			if r.plain {
+				r.room -= gofastcore.RowCost + gofastcore.CellCost*int64(b.cols)
+				r.o.Full = r.room < 0
+			}
 			if r.full() {
 				break
 			}
 		}
 		t := len(r.o.B)
-		if len(b.rows) > 1 {
+		if b.rows > 1 {
 			r.o.B = append(r.o.B, "</tbody></table>"...)
 		} else {
 			r.o.B = append(r.o.B, "</thead></table>"...)
@@ -577,6 +621,7 @@ func (r *renderer) close(n *inode) {
 // source's, with what a container took from the start of the next line
 // (a block quote's ">").
 func (r *renderer) rawHTML(n *inode) {
+	r.plain = false
 	if !r.st.on || !n.located {
 		r.o.B = append(r.o.B, n.text...)
 		return
@@ -593,7 +638,7 @@ func (r *renderer) rawHTML(n *inode) {
 		switch {
 		case h == len(r.o.B):
 		case mEnd-m == len(line):
-			r.o.segs = append(r.o.segs, seg{h, len(r.o.B), m, mEnd, true})
+			r.seg(seg{h, len(r.o.B), m, mEnd, true})
 			r.st.h, r.st.m = len(r.o.B), mEnd
 		default:
 			r.at(mEnd) // spaces that stand for part of a tab

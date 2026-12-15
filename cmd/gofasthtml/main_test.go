@@ -356,3 +356,35 @@ func TestCommandDataBlocks(t *testing.T) {
 		t.Errorf("-data-block-bytes: exit %d", code)
 	}
 }
+
+// The help of a flag the go-fast commands share is the same sentence in
+// each of them; a change here is a change to make in the other commands.
+// Two sentences differ from the others' by what is true of these formats:
+//   - -images data adds "where the file holds them": a page's picture is
+//     most often an address, which is not fetched, and has bytes only as
+//     a data: address or a member of the archive.
+//   - -max-decoded-bytes says "decoded or decompressed": the limit counts
+//     the text decoded to UTF-8 and the HTML a Markdown text becomes, and
+//     only an EPUB's members are decompressed.
+func TestSharedFlagHelp(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := run(context.Background(), []string{"-h"}, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("status %d: %s", code, errs.String())
+	}
+	help := strings.Join(strings.Fields(errs.String()), " ")
+	for _, want := range []string{
+		"-format string what to print: json, markdown or text (default \"json\")",
+		"-o string write to this file instead of standard output",
+		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, where the file holds them) or none (no block for a picture; its alternative text is kept as a note) (default \"meta\")",
+		"-spans report bold, italic and the like, and links, as spans",
+		"-max-input-bytes int size of a file read (0: the default, 256 MiB; -1: no limit)",
+		"-max-decoded-bytes int bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)",
+		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)",
+		"-quiet say nothing about files that were read; failures are still reported",
+		"-version print the version and exit",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help has no %q", want)
+		}
+	}
+}

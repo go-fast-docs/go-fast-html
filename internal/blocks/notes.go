@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 )
 
@@ -22,14 +23,14 @@ func isFootnote(n *dom.Node) bool {
 	for _, a := range n.Attrs {
 		switch a.Name {
 		case "epub:type":
-			for _, f := range strings.Fields(strings.ToLower(a.Value)) {
+			for _, f := range clean.Fields(strings.ToLower(a.Value)) {
 				switch f {
 				case "footnote", "endnote", "rearnote":
 					return true
 				}
 			}
 		case "role":
-			for _, f := range strings.Fields(strings.ToLower(a.Value)) {
+			for _, f := range clean.Fields(strings.ToLower(a.Value)) {
 				switch f {
 				case "doc-footnote", "doc-endnote":
 					return true
@@ -75,7 +76,7 @@ func (w *walker) linkRef(href string) string {
 }
 
 func hasField(s, f string) bool {
-	for _, x := range strings.Fields(strings.ToLower(s)) {
+	for _, x := range clean.Fields(strings.ToLower(s)) {
 		if x == f {
 			return true
 		}
@@ -96,14 +97,16 @@ type noteRefAt struct {
 func (w *walker) footnote(n *dom.Node) {
 	w.hardFlush()
 	saved := w.buf
-	w.buf = w.newBuf()
+	w.buf = newBuf()
 	w.cell++
 	w.children(n)
 	w.cell--
 	text, display, spans := w.buf.finish()
+	cleaned := w.buf.takeCounts()
 	w.buf = saved
 	w.buf.reset()
 	if text == "" {
+		w.count(cleaned)
 		w.emitPending()
 		return
 	}
@@ -115,7 +118,7 @@ func (w *walker) footnote(n *dom.Node) {
 		w.footnoteIDs[len(w.res.Blocks)] = id
 	}
 	w.emit(gofastcore.Block{Kind: gofastcore.KindFootnote, Text: text, Display: display, Spans: spans,
-		Loc: w.loc(n.Start, n.End, id)})
+		Loc: w.loc(n.Start, n.End, id)}, cleaned)
 	w.emitPending()
 }
 

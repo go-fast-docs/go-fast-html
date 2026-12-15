@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/yaml"
 )
 
@@ -202,7 +203,7 @@ func (e *Extractor) yamlStructure(ctx context.Context, src []byte, m *charset.Ma
 			switch {
 			case ev.Kind == yaml.Scalar && ev.PropStart < ev.Start:
 				// The anchor and tag as written, before the value.
-				cell = dCell{text: strings.TrimSpace(string(src[ev.PropStart:ev.Start])) + " " + yamlCell(src, ev), set: true}
+				cell = dCell{text: clean.TrimSpace(string(src[ev.PropStart:ev.Start])) + " " + yamlCell(src, ev), set: true}
 			case ev.Kind == yaml.Alias || ev.Verbatim:
 				// The cell is the scalar as written, made when a row is.
 				cell = dCell{vstart: ev.Start, vend: ev.End}
@@ -240,7 +241,7 @@ func yamlCell(src []byte, ev yaml.Event) string {
 
 // keyLabel writes a complex key's text on one line, bounded.
 func keyLabel(b []byte) string {
-	s := strings.Join(strings.Fields(string(b[:min(len(b), 4*maxKeyLabel)])), " ")
+	s := strings.Join(clean.Fields(string(b[:min(len(b), 4*maxKeyLabel)])), " ")
 	if len(s) > maxKeyLabel {
 		n := maxKeyLabel
 		for n > 0 && s[n]&0xC0 == 0x80 {

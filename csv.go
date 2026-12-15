@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
@@ -104,9 +106,7 @@ func (e *Extractor) csv(ctx context.Context, doc *gofastcore.Document, src []byt
 	if err != nil {
 		return nil, err
 	}
-	if res.controls > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, controlsMessage(res.controls, "the fields"))
-	}
+	warn.Cleaned(part.Warn, res.cleaned, "the fields")
 	if res.repaired > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputRepaired,
 			count(res.repaired, "row has", "rows have")+" a quote outside the rules of RFC 4180 (a quote inside an unquoted field, text after a closing quote, or a quoted field not closed before the end of the input); the quote inside a field was kept as text, the text after a closing quote was joined to the field, and an unclosed field runs to the end of the input")
@@ -143,7 +143,8 @@ func csvPartName(name string) string {
 	if base == "." || base == string(filepath.Separator) {
 		return ""
 	}
-	return string(cleanAppend(nil, []byte(base), nil)) // a name: not counted
+	var uncounted clean.Counts // a name
+	return string(cleanAppend(nil, []byte(base), &uncounted))
 }
 
 // sepLine reads Excel's declaration of the delimiter, a first line
@@ -213,13 +214,13 @@ func sniffDelimiter(b []byte, noQuotes bool) rune {
 
 // csvResult is what reading the rows found.
 type csvResult struct {
-	repaired  int   // rows with a quote outside the rules
-	controls  int   // control characters dropped from the fields output
-	colsCut   int   // fields past MaxCSVColumns
-	fieldsCut int   // fields longer than MaxCSVField
-	bytesCut  int64 // what those fields lost
-	budget    bool  // the text budget cut the sheet off
-	rowsLeft  int   // rows not read for it
+	repaired  int          // rows with a quote outside the rules
+	cleaned   clean.Counts // what cleaning did to the fields output
+	colsCut   int          // fields past MaxCSVColumns
+	fieldsCut int          // fields longer than MaxCSVField
+	bytesCut  int64        // what those fields lost
+	budget    bool         // the text budget cut the sheet off
+	rowsLeft  int          // rows not read for it
 	// cuts names the table when the budget ended in it and it keeps
 	// rows: those read whole before the row that did not fit.
 	cuts warn.TableCuts
@@ -261,14 +262,15 @@ func readCSV(ctx context.Context, text []byte, source func(int) int64, delim run
 		return res, nil
 	}
 	// Room for the rows counted, made once, but no more than the text
-	// budget can hold: each row takes CellCost for each of its cells.
-	n := rows
-	if left := budget.Left() - gofastcore.BlockCost; left < int64(n)*int64(gofastcore.CellCost*width) {
-		n = int(max(left, 0) / int64(gofastcore.CellCost*width))
+	// budget can hold: each row takes RowCost, and CellCost for each of
+	// its cells.
+	n, rowCost := rows, gofastcore.RowCost+gofastcore.CellCost*width
+	if left := budget.Left(); left < int64(n)*int64(rowCost) {
+		n = int(max(left, 0) / int64(rowCost))
 	}
 	table := &gofastcore.Table{Rows: make([][]string, 0, n), RowLocs: make([]gofastcore.Location, 0, n)}
 	r = csvReader{src: text, delim: d, noQuotes: noQuotes, keep: true}
-	var clean []byte
+	var buf []byte
 	var ends []int
 	// The rows' cells are slices of arrays made for up to 4,096 rows at a
 	// time, not one for each row.
@@ -283,14 +285,26 @@ func readCSV(ctx context.Context, text []byte, source func(int) int64, delim run
 				return res, err
 			}
 		}
-		clean, ends = clean[:0], ends[:0]
-		prev, rowControls := 0, 0
-		for _, e := range r.ends {
-			clean = cleanAppend(clean, r.buf[prev:e], &rowControls)
-			ends = append(ends, len(clean))
+		buf, ends = buf[:0], ends[:0]
+		prev := 0
+		var cleaned clean.Counts
+		for j, e := range r.ends {
+			from, before := len(buf), cleaned
+			buf = cleanAppend(buf, r.buf[prev:e], &cleaned)
+			if len(buf)-from > MaxCSVField {
+				// Within the bound as read and past it as written.
+				var read int
+				cleaned = before
+				buf, read = cleanWithin(buf[:from], r.buf[prev:e], MaxCSVField, cleanAppend, &cleaned)
+				if !slices.Contains(r.long, j) {
+					r.fieldsCut++
+				}
+				r.bytesCut += int64(e - prev - read)
+			}
+			ends = append(ends, len(buf))
 			prev = e
 		}
-		if !budget.Take(gofastcore.CellCost*width + len(clean)) {
+		if !budget.Take(rowCost + len(buf)) {
 			res.budget, res.rowsLeft = true, rows-i
 			if len(table.Rows) > 0 {
 				res.cuts.Cut(len(table.Rows))
@@ -301,11 +315,11 @@ func readCSV(ctx context.Context, text []byte, source func(int) int64, delim run
 		if r.repaired {
 			res.repaired++
 		}
-		res.controls += rowControls
+		res.cleaned.Add(cleaned)
 		res.colsCut += r.colsCut
 		res.fieldsCut += r.fieldsCut
 		res.bytesCut += r.bytesCut
-		s := string(clean)
+		s := string(buf)
 		if len(slab) < width {
 			slab = make([]string, width*min(max(n-len(table.Rows), 1), 4096))
 		}
@@ -319,8 +333,8 @@ func readCSV(ctx context.Context, text []byte, source func(int) int64, delim run
 		table.Rows = append(table.Rows, cells)
 		off := source(start)
 		table.RowLocs = append(table.RowLocs, gofastcore.Location{Offset: off, Length: source(r.end) - off})
-		if cap(clean) > 1<<20 {
-			clean = nil // one long row does not keep its buffer
+		if cap(buf) > 1<<20 {
+			buf = nil // one long row does not keep its buffer
 		}
 	}
 	if len(table.Rows) > 0 {
@@ -353,50 +367,6 @@ func a1Cell(row, col int) string {
 	return string(b) + strconv.Itoa(row+1)
 }
 
-// cleanAppend appends field text to dst following the text conventions:
-// control characters other than tab and line feed are dropped, and
-// ligatures written as their letters. Nothing else is changed: white
-// space is kept as written. src is valid UTF-8. The control characters
-// dropped are counted in *controls when it is not nil.
-func cleanAppend(dst, src []byte, controls *int) []byte {
-	from := 0
-	for i := 0; i < len(src); {
-		c := src[i]
-		if c >= 0x20 && c < 0x7F {
-			i++ // printable ASCII: kept
-			continue
-		}
-		n := 0 // the length of what is dropped or rewritten at i
-		var lig string
-		switch {
-		case c < 0x20 && c != '\t' && c != '\n', c == 0x7F:
-			n = 1
-			if controls != nil && c != '\r' && c != '\f' {
-				*controls++
-			}
-		case c == 0xC2 && i+1 < len(src) && src[i+1] >= 0x80 && src[i+1] <= 0x9F: // C1 controls
-			n = 2
-			if controls != nil {
-				*controls++
-			}
-		case c == 0xEF && i+2 < len(src) && src[i+1] == 0xAC && src[i+2] <= 0x86:
-			r, size := utf8.DecodeRune(src[i:])
-			if lig = gofastcore.Ligature(r); lig != "" {
-				n = size
-			}
-		}
-		if n == 0 {
-			i++
-			continue
-		}
-		dst = append(dst, src[from:i]...)
-		dst = append(dst, lig...)
-		i += n
-		from = i
-	}
-	return append(dst, src[from:]...)
-}
-
 // csvReader reads the records of comma-separated text as RFC 4180 has
 // them, leniently: a quote inside an unquoted field is text, the text
 // after a closing quote is joined to the field, and a quoted field not
@@ -419,6 +389,7 @@ type csvReader struct {
 	ends      []int  // where each field kept ends in buf
 	fields    int    // the number of fields, also those past MaxCSVColumns; 0 for an empty line
 	text      bool   // a field kept has a character cleanAppend keeps
+	long      []int  // the fields cut at MaxCSVField
 	repaired  bool   // a quote is outside the rules
 	colsCut   int    // fields past MaxCSVColumns
 	fieldsCut int    // fields cut at MaxCSVField
@@ -427,9 +398,8 @@ type csvReader struct {
 	// The field being read.
 	inCols    bool // it is within MaxCSVColumns
 	keepField bool
-	start     int  // where it begins in buf
-	raw       int  // its length in full
-	c2        bool // the last byte of it added was 0xC2
+	start     int // where it begins in buf
+	raw       int // its length in full
 }
 
 // add adds b to the field being read.
@@ -451,22 +421,10 @@ func (r *csvReader) add(b []byte) {
 
 // findText sets text if b, added to the field, has a character that
 // cleanAppend keeps: anything but a control character other than tab and
-// line feed. A C1 control is two bytes, which may come in two calls.
+// line feed.
 func (r *csvReader) findText(b []byte) {
 	for _, c := range b {
-		if r.c2 {
-			r.c2 = false
-			if c >= 0x80 && c <= 0x9F {
-				continue
-			}
-			r.text = true
-			return
-		}
-		switch {
-		case c == 0xC2:
-			r.c2 = true
-		case c < 0x20 && c != '\t' && c != '\n', c == 0x7F:
-		default:
+		if c >= 0x20 && c != 0x7F || c == '\t' || c == '\n' {
 			r.text = true
 			return
 		}
@@ -483,7 +441,7 @@ func (r *csvReader) next() bool {
 	if cap(r.buf) > 4<<20 {
 		r.buf = nil
 	}
-	r.buf, r.ends = r.buf[:0], r.ends[:0]
+	r.buf, r.ends, r.long = r.buf[:0], r.ends[:0], r.long[:0]
 	r.fields, r.text, r.repaired, r.colsCut, r.fieldsCut, r.bytesCut = 0, false, false, 0, 0, 0
 	r.end = pos
 	switch src[pos] {
@@ -512,7 +470,7 @@ func (r *csvReader) next() bool {
 		if col >= MaxCSVColumns {
 			r.colsCut++
 		}
-		r.start, r.raw, r.c2 = len(r.buf), 0, false
+		r.start, r.raw = len(r.buf), 0
 		after := false // the field was quoted and the quote closed
 		if pos < len(src) && src[pos] == quote {
 			pos++
@@ -614,6 +572,7 @@ func (r *csvReader) endField() {
 		}
 		r.buf = r.buf[:r.start+n]
 		r.fieldsCut++
+		r.long = append(r.long, len(r.ends))
 		r.bytesCut += int64(r.raw - n)
 	}
 	r.ends = append(r.ends, len(r.buf))

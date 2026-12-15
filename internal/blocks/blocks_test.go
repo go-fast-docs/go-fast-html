@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 )
 
@@ -185,8 +186,8 @@ func TestHelpers(t *testing.T) {
 	if cleanRef(" a\x00b\n") != "ab" {
 		t.Error("cleanRef")
 	}
-	if p, n := cleanProse(" a\n  b\xEF\xAC\x81\x00\x1b\f\r\u0085 ", true); p != "a bfi" || n != 2 {
-		t.Errorf("cleanProse: %q, %d controls (NUL, ESC; not line ends, NEL among them, or form feed)", p, n)
+	if p, n := cleanProse(" a\n  b\xEF\xAC\x81\x00\x1b\f\r\u0085\u0081 ", true); p != "a bfi \u2026\ufffd" || n != (clean.Counts{Removed: 2, Mapped: 1, Replaced: 1}) {
+		t.Errorf("cleanProse: %q, %+v (NUL, ESC; not line ends or form feed; U+0085 is an ellipsis)", p, n)
 	}
 	d, _ := dom.Parse(context.Background(), []byte(`<pre class="x lang-Go"><code class="language-rust">`), dom.Options{})
 	pre := d.Root.FirstChild

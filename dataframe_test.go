@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -377,5 +378,41 @@ func TestDataFrameNoBase(t *testing.T) {
 	}
 	if want := "OEBPS/c2.xhtml|c2.xhtml|OEBPS/c1.xhtml#n|img i.png"; strings.Join(got, "|") != want {
 		t.Errorf("EPUB\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestDataFrameBOMAndLabel: a byte order mark decides the encoding of the
+// text of a data: address before any label is looked at; a label that
+// names no encoding decoded here, in the address or in the document, is
+// reported all the same, with the encoding the mark gave, as for a page.
+func TestDataFrameBOMAndLabel(t *testing.T) {
+	utf16 := func(order string, s string) string {
+		var b strings.Builder
+		b.WriteString(order)
+		for _, c := range []byte(s) {
+			if order == "%FF%FE" {
+				b.WriteString(fmt.Sprintf("%%%02X%%00", c))
+			} else {
+				b.WriteString(fmt.Sprintf("%%00%%%02X", c))
+			}
+		}
+		return b.String()
+	}
+	inDocument := `1 HTML document in a data: address declares an encoding that is not decoded ("x-bogus"); it was read as `
+	for _, c := range []struct{ name, src, want string }{
+		{"UTF-8, the address's label", "data:text/html;charset=x-bogus,%EF%BB%BF<p>one</p>",
+			`1 data: address names in its charset parameter an encoding that is not decoded ("x-bogus"); it was ignored`},
+		{"UTF-8, the document's label", "data:text/html,%EF%BB%BF<meta charset=x-bogus><p>one</p>", inDocument + "UTF-8"},
+		{"UTF-16LE", "data:text/html," + utf16("%FF%FE", "<meta charset=x-bogus><p>one</p>"), inDocument + "utf-16le"},
+		{"UTF-16BE", "data:text/html," + utf16("%FE%FF", "<meta charset=x-bogus><p>one</p>"), inDocument + "utf-16be"},
+		{"a label decoded here", "data:text/html;charset=utf-8,%EF%BB%BF<meta charset=windows-1252><p>one</p>", ""},
+	} {
+		doc := extract(t, `<iframe src="`+c.src+`"></iframe>`, nil)
+		if got := strings.Join(blockTexts(doc.Parts[0]), "|"); got != "one" {
+			t.Errorf("%s: text %q", c.name, got)
+		}
+		if got := strings.Join(warningsOf(doc.Parts[0], WarnCharsetUnsupported), "|"); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
 	}
 }
