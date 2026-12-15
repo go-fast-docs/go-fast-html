@@ -358,11 +358,14 @@ func TestCommandDataBlocks(t *testing.T) {
 }
 
 // The help of a flag the go-fast commands share is the same sentence in
-// each of them, but for what is the format's own: a picture of a page is
-// most often an address, and has bytes only where the file holds them;
-// and most formats here are decoded, not decompressed. These are the
-// sentences of the flags this command shares; a change here is a change
-// to make in the other commands.
+// each of them; a change here is a change to make in the other commands.
+// Two sentences differ from the others' by what is true of these formats:
+//   - -images data adds "where the file holds them": a page's picture is
+//     most often an address, which is not fetched, and has bytes only as
+//     a data: address or a member of the archive.
+//   - -max-decoded-bytes says "decoded or decompressed": the limit counts
+//     the text decoded to UTF-8 and the HTML a Markdown text becomes, and
+//     only an EPUB's members are decompressed.
 func TestSharedFlagHelp(t *testing.T) {
 	var out, errs bytes.Buffer
 	if code := run(context.Background(), []string{"-h"}, strings.NewReader(""), &out, &errs); code != 0 {
