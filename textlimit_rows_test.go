@@ -133,6 +133,21 @@ func tablesKept(format string, b []byte, limit int64, decoded bool) ([]*gofastco
 	return tables, nil
 }
 
+// skipRows skips the tests of tables of millions of rows with -short, and
+// under the race detector: it makes them ten times slower, a minute of
+// the suite, and has nothing to find in them, each table being read on
+// one goroutine. CI runs them, at both limits, in a step of their own
+// without it.
+func skipRows(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("reads tables of two million rows")
+	}
+	if limittest.Race {
+		t.Skip("reads tables of two million rows on one goroutine: run without -race")
+	}
+}
+
 // A table of many small rows takes its rows from the text budget, in
 // every reader of tables: go-fast-core's limittest.CheckRows reads two
 // million rows of one empty cell, of one cell of one byte and of no cell
@@ -141,7 +156,10 @@ func tablesKept(format string, b []byte, limit int64, decoded bool) ([]*gofastco
 // more memory than the limit allows. As every case about the text limit
 // of this library, it sets the decode limit to the same value
 // (TestAmplification).
+//
+// It is not run under the race detector (skipRows).
 func TestTextLimitRows(tt *testing.T) {
+	skipRows(tt)
 	for _, f := range rowsFormats() {
 		type key struct {
 			rows  string
@@ -179,8 +197,10 @@ func TestTextLimitRows(tt *testing.T) {
 // A cell that is a link has a detail with Options.Spans, its address
 // (Table.Cells), which takes gofastcore.DetailCost from the text budget
 // beyond the cell and the address, in the tables of a page and of a
-// Markdown text. The other tables, of CSV, JSON and YAML, have none.
+// Markdown text. The other tables, of CSV, JSON and YAML, have none. It is
+// not run under the race detector (skipRows).
 func TestTextLimitDetails(tt *testing.T) {
+	skipRows(tt)
 	for _, c := range []struct{ name, open, cell, end string }{
 		{"html", "<tr>", `<td><a href="h">1</a></td>`, "</tr>"},
 		{"md", "|", "[1](h)|", "\n"},

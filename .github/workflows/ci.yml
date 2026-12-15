@@ -80,6 +80,13 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+      # The tests of tables of two million rows under the text limit, for
+      # every format, are skipped under the race detector, where they take
+      # a minute (textlimit_rows_test.go).
+      - name: Text limit of tables
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -run '^TestTextLimit(Rows|Details)$' -v .
+
       # Systems the tests do not run on, among them ones where an int is
       # 32 bits: the code must at least build and pass vet there.
       - name: Other systems

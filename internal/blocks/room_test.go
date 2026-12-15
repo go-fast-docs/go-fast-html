@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/limittest"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 )
@@ -97,11 +98,19 @@ func roomPages() []string {
 // table: text misplaced among the rows, which the parser puts in front of
 // the table, and a caption after them. It is not read, as those rows are
 // not.
+//
+// Under the race detector, which makes it several times slower and has
+// nothing to find in it (one goroutine), it reads fewer random pages at
+// fewer limits; without it, as CI's 32-bit tests run it, all of them.
 func TestRoomChangesNothing(t *testing.T) {
 	pages := roomPages()
 	r := rand.New(rand.NewPCG(1, 2))
 	parts := strings.Fields("_ _ _ <table> <table> </table> <tr> <tr> </tr> <td> <td> <td> </td> <th> <tbody> </tbody> <thead> <caption> </caption> <div> </div> <p> <a_href=h> </a> x yy <b> </b> <ul> <li> </ul> <br> <form> </form> <template> </template> <td_colspan=9> <td_rowspan=3> <col> <svg> </svg> <select> </select>")
-	for range 250 {
+	random, limits := 250, int64(100)
+	if limittest.Race {
+		random, limits = 50, 25
+	}
+	for range random {
 		var b strings.Builder
 		for range 4 + r.IntN(40) {
 			b.WriteString(strings.ReplaceAll(parts[r.IntN(len(parts))], "_", " "))
@@ -114,7 +123,7 @@ func TestRoomChangesNothing(t *testing.T) {
 		for _, spans := range []bool{false, true} {
 			_, left, _ := walkRoom(t, page, math.MaxInt32, spans, true)
 			most := math.MaxInt32 - left
-			step := max(most/100, 1)
+			step := max(most/limits, 1)
 			for limit := int64(1); limit <= most+1; limit += step {
 				want, wantLeft, _ := walkRoom(t, page, limit, spans, true)
 				got, gotLeft, full := walkRoom(t, page, limit, spans, false)
@@ -164,10 +173,14 @@ func showRoom(r *Result) string {
 }
 
 // TestMarkdownRoomChangesNothing: the same of the HTML a Markdown text
-// becomes, which ends at the row there is no room for.
+// becomes, which ends at the row there is no room for. Under the race
+// detector it reads every other limit (TestRoomChangesNothing).
 func TestMarkdownRoomChangesNothing(t *testing.T) {
 	table := "| a | b |\n|---|---|\n| 1 | [x](y) |\n| 2 |\n| 3 | 4 | 5 |\n\n"
-	ended := 0
+	ended, step := 0, int64(1)
+	if limittest.Race {
+		step = 2
+	}
 	for _, src := range []string{
 		"Text.\n\n" + table + "After.\n\n" + table,
 		"> " + strings.ReplaceAll(table, "\n", "\n> ") + "\n\n- item\n\n  " + strings.ReplaceAll(table, "\n", "\n  "),
@@ -193,7 +206,7 @@ func TestMarkdownRoomChangesNothing(t *testing.T) {
 			}
 			return res, h.Full
 		}
-		for limit := int64(1); limit < 1600; limit++ {
+		for limit := int64(1); limit < 1600; limit += step {
 			want, _ := read(limit, true)
 			got, full := read(limit, false)
 			if full {
