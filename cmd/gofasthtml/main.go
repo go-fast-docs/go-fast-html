@@ -40,6 +40,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/imagefile"
 	"github.com/go-fast-docs/go-fast-html"
 )
 
@@ -76,8 +77,6 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		parts    = flags.String("parts", "", "chapters of an EPUB to read, by number: 3, or 2-5")
 		members  = flags.Int("max-archive-members", 0, "files in an EPUB's archive, or parts of an MHTML file (0: the default, 100,000; -1: no limit)")
 		output   = flags.String("o", "", "write to this file instead of standard output")
-		images   = flags.String("images", "meta", "pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, where the file holds them) or none (no block for a picture; its alternative text is kept as a note)")
-		spans    = flags.Bool("spans", false, "report bold, italic and the like, and links, as spans")
 		maxDepth = flags.Int("max-depth", 0, "how deeply elements may nest (0: the default, 512)")
 		maxInput = flags.Int64("max-input-bytes", 0, "size of a file read (0: the default, 256 MiB; -1: no limit)")
 		maxBytes = flags.Int64("max-decoded-bytes", 0, "bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)")
@@ -86,7 +85,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
 	)
-	// The render flags shared by every go-fast command (go-fast-core's README, "Commands").
+	// The flags shared by every go-fast command (go-fast-core's README, "Commands").
+	gofastcore.AddSpansFlag(flags, "")
+	pictures := imagefile.AddFlags(flags, "a page's picture is most often an address, which is not fetched, and has bytes only where the file holds them")
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: gofasthtml [flags] file-or-directory...")
@@ -134,18 +135,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if *timeout < 0 {
 		return fail("-timeout wants 0 (no limit) or more, not %v", *timeout)
 	}
-	opts := gofastcore.Options{Spans: *spans}
+	opts := gofastcore.Options{Spans: renderFlags.Spans(*format)}
 	opts.Limits.MaxInputBytes, opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxInput, *maxBytes, *maxText
-	switch *images {
-	case "none":
-		opts.Images = gofastcore.ImagesNone
-	case "meta":
-		opts.Images = gofastcore.ImagesMeta
-	case "data":
-		opts.Images = gofastcore.ImagesData
-	default:
-		return fail("unknown value %q for -images: none, meta or data", *images)
+	mode, saver, err := pictures.Output(imagefile.Target{Format: *format, File: *output}, renderFlags)
+	if err != nil {
+		return fail("%v", err)
 	}
+	opts.Images = mode
 	if *parts != "" {
 		first, last, ok := strings.Cut(*parts, "-")
 		if !ok {
@@ -268,6 +264,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			fctx, timed := startFile(ctx, *timeout)
 			doc, err = extractor.ExtractFile(fctx, path, &o)
 			err = timed(err)
+			if err == nil && *format == "markdown" {
+				to := ""
+				if *output != "" {
+					to = filepath.Dir(*output)
+				}
+				err = imagefile.Beside(doc, path, to)
+			}
+		}
+		if err == nil {
+			err = saver.Save(doc, "")
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", path, err)

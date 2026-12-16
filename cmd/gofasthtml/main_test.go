@@ -360,9 +360,9 @@ func TestCommandDataBlocks(t *testing.T) {
 // The help of a flag the go-fast commands share is the same sentence in
 // each of them; a change here is a change to make in the other commands.
 // Two sentences differ from the others' by what is true of these formats:
-//   - -images data adds "where the file holds them": a page's picture is
-//     most often an address, which is not fetched, and has bytes only as
-//     a data: address or a member of the archive.
+//   - -images adds that a page's picture is most often an address, which
+//     is not fetched, and has bytes only as a data: address or a member
+//     of the archive.
 //   - -max-decoded-bytes says "decoded or decompressed": the limit counts
 //     the text decoded to UTF-8 and the HTML a Markdown text becomes, and
 //     only an EPUB's members are decompressed.
@@ -375,8 +375,10 @@ func TestSharedFlagHelp(t *testing.T) {
 	for _, want := range []string{
 		"-format string what to print: json, markdown or text (default \"json\")",
 		"-o string write to this file instead of standard output",
-		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, where the file holds them) or none (no block for a picture; its alternative text is kept as a note) (default \"meta\")",
-		"-spans report bold, italic and the like, and links, as spans",
+		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, in JSON), files (saved to files, which Markdown and JSON link to) or none (no block for a picture; its alternative text is kept as a note); a page's picture is most often an address, which is not fetched, and has bytes only where the file holds them (default \"meta\")",
+		"-images-dir string the folder pictures are saved to, which stands for -images files; without it, one beside the output: report.images for -o report.md. A picture has one file, named after its content, and no file there is ever replaced",
+		"-spans report bold, italic and the like, and links, as spans (in Markdown, which writes them, on unless -spans=false is given)",
+		"-emphasis in Markdown, write what is bold, italic, struck out, code, superscript or subscript as such, and escape the characters of the text that would be read as markup within a line; -emphasis=false leaves both out and keeps the links (default true)",
 		"-max-input-bytes int size of a file read (0: the default, 256 MiB; -1: no limit)",
 		"-max-decoded-bytes int bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)",
 		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)",
@@ -387,5 +389,92 @@ func TestSharedFlagHelp(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help has no %q", want)
 		}
+	}
+}
+
+// -images files, -spans and -emphasis, as every go-fast command has them.
+func TestPicturesAndFormatting(t *testing.T) {
+	dir := t.TempDir()
+	const page = `<p>Un <b>mot</b> <a href="https://example.org">lié</a></p><img alt="un point" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEAAAAALAAAAAABAAEAAAIBRAA7">`
+	const file = "c552a1e87f108f12ce4783ab2966d459.gif"
+	const text = "Un **mot** [lié](<https://example.org>)\n\n"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, text + "<!-- image -->\nun point\n"},
+		{[]string{"-emphasis=false"}, "Un mot [lié](<https://example.org>)\n\n<!-- image -->\nun point\n"},
+		{[]string{"-spans=false"}, "Un mot lié\n\n<!-- image -->\nun point\n"},
+		{[]string{"-images-dir", filepath.Join(dir, "p")}, "/p/" + file + ")\n"},
+	} {
+		out, errs, code := cli(t, page, append(c.args, "-format", "markdown", "-")...)
+		if code != 0 || !strings.HasSuffix(strings.TrimSpace(out), strings.TrimSpace(c.want)) {
+			t.Errorf("%q: status %d, %q, %s", c.args, code, out, errs)
+		}
+	}
+	if _, errs, code := cli(t, page, "-format", "markdown", "-images", "files", "-o", filepath.Join(dir, "un rapport.md"), "-"); code != 0 {
+		t.Fatal(errs)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, "un rapport.md"))
+	if err != nil || strings.TrimSpace(string(md)) != text+"![un point](un%20rapport.images/"+file+")" {
+		t.Errorf("%q, %v", md, err)
+	}
+	for _, d := range []string{"p", "un rapport.images"} {
+		if b, err := os.ReadFile(filepath.Join(dir, d, file)); err != nil || !bytes.HasPrefix(b, []byte("GIF89a")) {
+			t.Errorf("%s: %q, %v", d, b, err)
+		}
+	}
+	// A picture that cannot be saved fails its document, which is not written.
+	if err := os.Symlink(filepath.Join(dir, "gone", "away"), filepath.Join(dir, "lost")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if out, errs, code := cli(t, page, "-format", "markdown", "-images-dir", filepath.Join(dir, "lost"), "-"); code != 1 || out != "" || !strings.Contains(errs, "a picture cannot be saved") {
+		t.Errorf("status %d, %q, %s", code, out, errs)
+	}
+}
+
+// A picture beside the page is a link from the output; any other relative
+// address is none, and JSON has both as the page writes them.
+func TestPictureBesidePage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("site", "img"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	const body = `<img alt=1 src=img/a.png><img alt=2 src=gone.png>`
+	for name, text := range map[string]string{"page.html": body, "img/a.png": "x"} {
+		if err := os.WriteFile(filepath.Join("site", filepath.FromSlash(name)), []byte(text), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := filepath.Join("site", "page.html")
+	const none = "<!-- image -->\n2\n"
+	for _, c := range []struct {
+		args  []string
+		stdin string
+		want  string
+	}{
+		{[]string{"-format=markdown", page}, "", "![1](site/img/a.png)\n\n" + none},
+		{[]string{"-format=markdown", "-o", filepath.Join("site", "img", "p.md"), page}, "", "![1](../img/a.png)\n\n" + none},
+		{[]string{"-format=markdown", "-"}, body, "<!-- image -->\n1\n\n" + none},
+	} {
+		var out, errs bytes.Buffer
+		if got := run(context.Background(), c.args, strings.NewReader(c.stdin), &out, &errs); got != 0 {
+			t.Fatalf("%v: status %d: %s", c.args, got, errs.String())
+		}
+		got := out.String()
+		if got == "" {
+			b, err := os.ReadFile(filepath.Join("site", "img", "p.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = string(b)
+		}
+		if strings.TrimSpace(got) != strings.TrimSpace(c.want) {
+			t.Errorf("%v: %q, want %q", c.args, got, c.want)
+		}
+	}
+	var out, errs bytes.Buffer
+	if got := run(context.Background(), []string{page}, nil, &out, &errs); got != 0 || strings.Contains(out.String(), `"src"`) {
+		t.Errorf("status %d, %s%s", got, out.String(), errs.String())
 	}
 }

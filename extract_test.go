@@ -462,7 +462,7 @@ func TestSpansAndLinks(t *testing.T) {
 	if err := doc.WriteMarkdown(&md, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(md.String(), "[to Go](<https://go.dev/>)") {
+	if !strings.Contains(md.String(), "[to **Go**](<https://go.dev/>)") {
 		t.Errorf("markdown %q", md.String())
 	}
 }
@@ -523,6 +523,56 @@ func TestImagesData(t *testing.T) {
 	// v0.8.0, ImagesNone).
 	if got := show(doc); got != `note"dot"` {
 		t.Errorf("ImagesNone gave %s", got)
+	}
+}
+
+// TestImageSrc: Image.Src is the address of the web of a picture a document
+// names without a scheme, by its <base> or by its host; a relative address
+// with no such base is the ID alone, since it leads nowhere from where the
+// Markdown may be, and so is any address with a scheme.
+func TestImageSrc(t *testing.T) {
+	const base = `<base href="http://h.example/d/p.html"><base href="https://other.example/">`
+	for _, c := range []struct{ format, src, want, md string }{
+		{"html", `<img src="img/a b.png" alt=A>`, "", "<!-- image -->\nA"},
+		{"html", `<img src="/a.png?x=1">`, "", "<!-- image -->"},
+		{"html", `<img src="//h.example/a.png">`, "https://h.example/a.png", "![](https://h.example/a.png)"},
+		{"html", `<img src="///a.png">`, "", "<!-- image -->"},
+		{"html", base + `<img src="img/a b.png">`, "http://h.example/d/img/a%20b.png", "![](http://h.example/d/img/a%20b.png)"},
+		{"html", base + `<img src="//i.example/a.png">`, "http://i.example/a.png", "![](http://i.example/a.png)"},
+		{"html", `<base href="/d/"><img src="a.png">`, "", "<!-- image -->"},
+		{"html", `<base href="javascript:x"><img src="a.png">`, "", "<!-- image -->"},
+		{"html", base + `<img src="cid:a@b">`, "", "<!-- image -->"},
+		{"html", `<img src="https://h.example/a.png">`, "", "![](https://h.example/a.png)"},
+		{"html", `<img src="data:image/png;base64,iVBORw0KGgo=">`, "", "<!-- image -->"},
+		{"html", `<img src="file:///etc/a.png">`, "", "<!-- image -->"},
+		{"html", base + `<img src="java` + "\t" + `script:x()" alt=J>`, "", "<!-- image -->\nJ"},
+		{"html", base + `<img alt=N>`, "", "<!-- image -->\nN"},
+		{"html", base + `<iframe srcdoc="<img src=b.png>"></iframe>`, "http://h.example/d/b.png", "![](http://h.example/d/b.png)"},
+		{"html", base + `<iframe src="data:text/html,<img src=b.png>"></iframe>`, "", "<!-- image -->"},
+		{"html", `<iframe srcdoc="<base href='https://f.example/'>"></iframe><img src=b.png>`, "", "<!-- image -->"},
+		{"md", "![A](img/a.png)\n", "", "<!-- image -->\nA"},
+	} {
+		doc := extractAs(t, c.format, c.src, nil)
+		var img *gofastcore.Image
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Image != nil {
+				img = b.Image
+			}
+		}
+		if img == nil {
+			t.Errorf("%s: no image", c.src)
+			continue
+		}
+		if img.Src != c.want {
+			t.Errorf("%s: Src %q, want %q (ID %q)", c.src, img.Src, c.want, img.ID)
+		}
+		var md bytes.Buffer
+		if err := doc.WriteMarkdown(&md, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(md.String()); got != c.md {
+			t.Errorf("%s: markdown %q, want %q", c.src, got, c.md)
+		}
 	}
 }
 

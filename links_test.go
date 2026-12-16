@@ -47,12 +47,12 @@ func TestImageHref(t *testing.T) {
 	}
 
 	// Markdown writes the link around the picture.
-	doc := extract(t, `<a href="https://example.org/"><img src=a.png alt=Logo></a>`, spans)
+	doc := extract(t, `<a href="https://example.org/"><img src=//i.example/a.png alt=Logo></a>`, spans)
 	var md bytes.Buffer
 	if err := doc.WriteMarkdown(&md, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(md.String(), "[![Logo](a.png)](<https://example.org/>)") {
+	if !strings.Contains(md.String(), "[![Logo](https://i.example/a.png)](<https://example.org/>)") {
 		t.Errorf("markdown %q", md.String())
 	}
 }
