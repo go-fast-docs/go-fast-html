@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -202,18 +203,22 @@ func (w *walker) image(n *dom.Node) {
 			if w.cfg.Images == gofastcore.ImagesData {
 				img.Data = bytes
 			}
+			w.place(img, n, StoredPicture(bytes))
 		default:
 			w.res.ImageData++
 		}
 	} else if ref, ok := w.resolveImage(n, src); ok {
 		img.ID, img.MIME = ref.ID, ref.MIME
-		if w.cfg.Images == gofastcore.ImagesData {
-			if d, ok := ref.Data(); ok {
-				img.Data = d
-			} else {
-				w.res.ImageData++
-			}
+		var stored picture.Stored
+		if w.cfg.Images != gofastcore.ImagesData {
+			stored = ref.Stored(nil)
+		} else if d, ok := ref.Data(); ok {
+			img.Data, stored = d, ref.Stored(d)
+		} else {
+			stored = ref.Stored(nil)
+			w.res.ImageData++
 		}
+		w.place(img, n, stored)
 	} else if src != "" {
 		img.ID = cleanRef(src)
 		if len(img.ID) > 2048 {
@@ -299,6 +304,10 @@ type ImageRef struct {
 	ID, MIME string
 	// Data reads the image's bytes, within the decode budget.
 	Data func() ([]byte, bool)
+	// Stored is StoredPicture of those bytes, looked at once however many
+	// blocks show the image. data is what Data returned, or nil where it
+	// was not called or failed: then no more is read than it needs.
+	Stored func(data []byte) picture.Stored
 }
 
 // resolveImage resolves an img's address in the container, and when its

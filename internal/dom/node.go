@@ -64,7 +64,11 @@ type Node struct {
 	// attributes, of an element that stands earlier in the source.
 	Reopened bool
 	open     bool
-	scopes   scope
+	// Untouched says the page has pictures here shown as they are stored,
+	// whatever their EXIF data says: CSS's image-orientation, which is
+	// inherited, is none.
+	Untouched bool
+	scopes    scope
 	// Display holds the reasons the page declares that the node is not
 	// displayed or has no ink, following inheritance as CSS does. For an
 	// element it covers the element and everything in it.

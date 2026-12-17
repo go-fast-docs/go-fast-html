@@ -335,8 +335,9 @@ func TestDataFrameNoBase(t *testing.T) {
 			got = append(got, b.Text+" "+b.Image.ID+" "+b.Image.MIME+" "+string(b.Image.Data))
 		}
 	}
-	want := "page https://example.org/x.png image/png PNG|rel x.png  |abs https://example.org/x.png image/png PNG|srcdoc x.png  |" +
-		"based https://example.org/x.png image/png PNG"
+	// Its data is with the first block that shows it.
+	want := "page https://example.org/x.png image/png PNG|rel x.png  |abs https://example.org/x.png image/png |srcdoc x.png  |" +
+		"based https://example.org/x.png image/png "
 	if strings.Join(got, "|") != want {
 		t.Errorf("images\n got %q\nwant %q", got, want)
 	}

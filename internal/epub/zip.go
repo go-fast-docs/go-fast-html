@@ -12,6 +12,7 @@ import (
 	"io"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/ziprecover"
 )
 
@@ -104,6 +105,25 @@ func (a *Archive) Has(name string) bool { _, ok := a.byName[name]; return ok }
 func (a *Archive) Get(name string) (*Member, bool) {
 	m, ok := a.byName[name]
 	return m, ok
+}
+
+// Head decompresses the first n bytes of the named member and reports
+// whether those are all, none for one that cannot be read. They are taken
+// from the room budget has for pictures, not from what the text is read
+// with, and none are read where there is too little of it.
+func (a *Archive) Head(name string, budget *gofastcore.DecodeBudget, n int) (data []byte, all bool) {
+	m, ok := a.byName[name]
+	if !ok || !budget.TakePicture(0, picture.Floor+int64(n)) {
+		return nil, true
+	}
+	rc, err := m.open()
+	if err != nil {
+		return nil, true
+	}
+	defer rc.Close()
+	data = make([]byte, n)
+	got, err := io.ReadFull(rc, data)
+	return data[:got], err != nil
 }
 
 // Read decompresses the named member, taking what it reads from budget,

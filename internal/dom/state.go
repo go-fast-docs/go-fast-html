@@ -16,14 +16,31 @@ type state struct {
 	// sticky are reasons no descendant can undo: the hidden attribute,
 	// display:none, opacity:0, a template's inert content.
 	sticky gofastcore.Display
+	flags  flags
+	ws     WS
+}
+
+// flags are the reasons and the handling that a descendant can undo. They
+// are one field: a compiler keeps a structure of more than four fields in
+// memory, and this one is copied for every element.
+type flags uint8
+
+const (
 	// vis is visibility:hidden or collapse, which a descendant undoes
 	// with visibility:visible, as CSS has it.
-	vis bool
-	// clear is a text colour whose alpha is exactly 0 (color:
+	vis flags = 1 << iota
+	// clearText is a text colour whose alpha is exactly 0 (color:
 	// transparent), which a descendant undoes by declaring another
 	// colour, since colour is inherited.
-	clear bool
-	ws    WS
+	clearText
+	// untouched is image-orientation: none (Node.Untouched).
+	untouched
+)
+
+func (f *flags) set(bit flags, on bool) {
+	if *f &^= bit; on {
+		*f |= bit
+	}
 }
 
 func rootState() state { return state{} }
@@ -31,10 +48,10 @@ func rootState() state { return state{} }
 // display returns the reasons the page declares for text in this state.
 func (s *state) display() gofastcore.Display {
 	d := s.sticky
-	if s.vis {
+	if s.flags&vis != 0 {
 		d |= gofastcore.DisplayHidden
 	}
-	if s.clear {
+	if s.flags&clearText != 0 {
 		d |= gofastcore.DisplayNoInk
 	}
 	return d
@@ -70,9 +87,9 @@ func (s state) child(name string, ns NS, attrs []lexer.Attr, style *css.Style) s
 		if v, ok := attr("visibility"); ok {
 			switch keyword(v) {
 			case "hidden", "collapse":
-				c.vis = true
+				c.flags.set(vis, true)
 			case "visible":
-				c.vis = false
+				c.flags.set(vis, false)
 			}
 		}
 	}
@@ -91,15 +108,20 @@ func (s state) child(name string, ns NS, attrs []lexer.Attr, style *css.Style) s
 		}
 		switch style.Visibility {
 		case "hidden", "collapse":
-			c.vis = true
+			c.flags.set(vis, true)
 		case "visible":
-			c.vis = false
+			c.flags.set(vis, false)
 		}
 		if style.OpacitySet && style.Opacity == 0 {
 			c.sticky |= gofastcore.DisplayNoInk
 		}
 		if style.ColorSet {
-			c.clear = style.ColorAlpha == 0
+			c.flags.set(clearText, style.ColorAlpha == 0)
+		}
+		switch style.ImageOrientation {
+		case "", "inherit", "unset":
+		default:
+			c.flags.set(untouched, style.ImageOrientation == "none")
 		}
 		switch style.WhiteSpace {
 		case "pre", "pre-wrap", "break-spaces":

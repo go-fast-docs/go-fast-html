@@ -1,8 +1,8 @@
 // Package css reads the declarations of an inline style attribute that
 // say how content is displayed: display, visibility, opacity, the alpha of
-// the text colour, and white-space. Nothing is measured or compared:
-// colours are read only for whether they are fully transparent. Stylesheets
-// are not read.
+// the text colour, white-space and image-orientation. Nothing is measured
+// or compared: colours are read only for whether they are fully
+// transparent. Stylesheets are not read.
 package css
 
 import (
@@ -27,6 +27,9 @@ type Style struct {
 	ColorAlpha float64
 	ColorSet   bool
 	WhiteSpace string
+	// ImageOrientation is none for a picture shown as it is stored,
+	// whatever its EXIF data says.
+	ImageOrientation string
 }
 
 // MaxLen bounds the length of a style attribute that is read; the rest is
@@ -77,6 +80,8 @@ func Parse(s string) Style {
 			}
 		case "white-space":
 			st.WhiteSpace = lv
+		case "image-orientation":
+			st.ImageOrientation = lv
 		}
 	}
 	return st

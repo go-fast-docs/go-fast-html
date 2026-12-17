@@ -17,6 +17,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -55,6 +56,9 @@ type Config struct {
 	// value starts in the page (md.HTML.Values): the reader of the
 	// attribute there reads Value.
 	Values []md.Value
+	// Marks keeps which pictures of the page's file are shown otherwise
+	// than they are stored.
+	Marks *picture.Marks
 	// MaxDepth bounds element nesting, counted through iframe srcdoc
 	// documents into the page; zero means dom.DefaultMaxDepth.
 	MaxDepth int
