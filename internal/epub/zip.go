@@ -6,6 +6,7 @@
 package epub
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"fmt"
@@ -37,6 +38,25 @@ type Member struct {
 	// trusted for reading.
 	Size int64
 	open func() (io.ReadCloser, error)
+	file *zip.File
+}
+
+// Packed is where the archive has the bytes of a member, and how.
+type Packed struct {
+	offset, size int64 // 0 and 0 for one whose header cannot be read
+	method       uint16
+	name         string // of that one
+}
+
+// Packed returns the Packed of the member of that name: the same for names
+// that the directory gives to the same bytes.
+func (a *Archive) Packed(name string) Packed {
+	if m, ok := a.byName[name]; ok {
+		if at, err := m.file.DataOffset(); err == nil {
+			return Packed{offset: at, size: int64(m.file.CompressedSize64), method: m.file.Method}
+		}
+	}
+	return Packed{name: name}
 }
 
 // Archive is an opened zip archive.
@@ -82,7 +102,7 @@ func Open(src []byte, maxMembers int, maxDecoded int64) (*Archive, error) {
 		if f.Mode().IsDir() {
 			continue
 		}
-		a.add(&Member{Name: f.Name, Size: int64(min(f.UncompressedSize64, 1<<62)), open: f.Open})
+		a.add(&Member{Name: f.Name, Size: int64(min(f.UncompressedSize64, 1<<62)), open: f.Open, file: f})
 	}
 	a.Recovery = rec
 	a.Repaired = rec != nil
@@ -107,23 +127,34 @@ func (a *Archive) Get(name string) (*Member, bool) {
 	return m, ok
 }
 
-// Head decompresses the first n bytes of the named member and reports
-// whether those are all, none for one that cannot be read. They are taken
-// from the room budget has for pictures, not from what the text is read
-// with, and none are read where there is too little of it.
-func (a *Archive) Head(name string, budget *gofastcore.DecodeBudget, n int) (data []byte, all bool) {
+// Head calls use with a function that gives the first n bytes of the named
+// member and whether those are all, for what stands at its beginning. Asked
+// for more, it goes on from where it stopped: nothing is decompressed twice.
+// use is not called for a member that cannot be opened, and the member is
+// closed when it returns. Where there is too little of the room that budget
+// has for pictures, from which all this is taken and not from what the text
+// is read with, the function gives nothing.
+func (a *Archive) Head(name string, budget *gofastcore.DecodeBudget, use func(first func(n int) (data []byte, all bool))) {
 	m, ok := a.byName[name]
-	if !ok || !budget.TakePicture(0, picture.Floor+int64(n)) {
-		return nil, true
+	if !ok || !budget.TakePicture(0, picture.Floor) {
+		return
 	}
 	rc, err := m.open()
 	if err != nil {
-		return nil, true
+		return
 	}
 	defer rc.Close()
-	data = make([]byte, n)
-	got, err := io.ReadFull(rc, data)
-	return data[:got], err != nil
+	var data []byte
+	use(func(n int) ([]byte, bool) {
+		have := len(data)
+		if !budget.TakePicture(0, int64(n-have)) {
+			return nil, true
+		}
+		data = append(data, make([]byte, n-have)...)
+		got, err := io.ReadFull(rc, data[have:])
+		data = data[:have+got]
+		return data, err != nil
+	})
 }
 
 // Read decompresses the named member, taking what it reads from budget,

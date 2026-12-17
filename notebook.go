@@ -644,12 +644,9 @@ func (r *nbReader) head(im *nbImage, data []byte) picture.Stored {
 		if data != nil {
 			*im.shown = blocks.StoredPicture(data)
 		} else if im.mime != "image/svg+xml" {
-			*im.shown = blocks.StoredHead(func(n int) ([]byte, bool) {
-				if !r.decode.TakePicture(0, picture.Floor+int64(n)) {
-					return nil, true
-				}
-				s := im.value[:min(n/3*4, len(im.value))]
-				return rfc822.Base64([]byte(s)), len(s) == len(im.value)
+			take := func(n int64) bool { return r.decode.TakePicture(0, picture.Floor+n) }
+			*im.shown = blocks.StoredHead(r.ctx, func(n int) ([]byte, bool) {
+				return blocks.EncodedHead(im.value, n, take, func(s string) []byte { return rfc822.Base64([]byte(s)) })
 			})
 		}
 	}

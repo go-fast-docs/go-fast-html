@@ -119,8 +119,8 @@ func (s state) child(name string, ns NS, attrs []lexer.Attr, style *css.Style) s
 			c.flags.set(clearText, style.ColorAlpha == 0)
 		}
 		switch style.ImageOrientation {
-		case "", "inherit", "unset":
-		default:
+		case "none", "from-image", "initial":
+			// With any other value it is that of the parent.
 			c.flags.set(untouched, style.ImageOrientation == "none")
 		}
 		switch style.WhiteSpace {

@@ -364,18 +364,19 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 
 // head returns what the header of a picture in the archive says of how it
 // is shown (blocks.ImageRef.Stored), looked at once for each.
-func (t *tally) head(a *epub.Archive, name string, decode *gofastcore.DecodeBudget, data []byte) picture.Stored {
-	s, ok := t.heads[name]
+func (t *tally) head(ctx context.Context, a *epub.Archive, name string, decode *gofastcore.DecodeBudget, data []byte) picture.Stored {
+	at := a.Packed(name)
+	s, ok := t.heads[at]
 	if !ok {
 		if data != nil {
 			s = blocks.StoredPicture(data)
 		} else {
-			s = blocks.StoredHead(func(n int) ([]byte, bool) { return a.Head(name, decode, n) })
+			a.Head(name, decode, func(first func(int) ([]byte, bool)) { s = blocks.StoredHead(ctx, first) })
 		}
 		if t.heads == nil {
-			t.heads = map[string]picture.Stored{}
+			t.heads = map[epub.Packed]picture.Stored{}
 		}
-		t.heads[name] = s
+		t.heads[at] = s
 	}
 	return s
 }
@@ -619,7 +620,7 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 				if locked(p) != "" {
 					return picture.Stored{}
 				}
-				return t.head(a, p, decode, data)
+				return t.head(ctx, a, p, decode, data)
 			}}, true
 		},
 		internal: func(ref string) bool {
@@ -750,6 +751,9 @@ func (e *Extractor) manifestRest(ctx context.Context, a *epub.Archive, pkg *epub
 items:
 	for i := range pkg.Manifest {
 		it := &pkg.Manifest[i]
+		if ctx.Err() != nil {
+			return // and so does the extraction, with the error
+		}
 		kind := restKind(a, it, opts, spine, shown, navPath, ncxPath)
 		mt := it.MediaType
 		switch kind {
@@ -762,7 +766,7 @@ items:
 			var cause *int // why the image has no data, counted once it is listed
 			if opts.Images != gofastcore.ImagesData {
 				if locked(it.Path) == "" {
-					head = t.head(a, it.Path, decode, nil)
+					head = t.head(ctx, a, it.Path, decode, nil)
 				}
 			} else {
 				switch alg := locked(it.Path); alg {
@@ -770,11 +774,11 @@ items:
 					d, err := a.Read(it.Path, decode, -1)
 					switch {
 					case err == nil:
-						img.Data, head = d, t.head(a, it.Path, decode, d)
+						img.Data, head = d, t.head(ctx, a, it.Path, decode, d)
 					case errors.Is(err, epub.ErrBudget):
-						cause = &overBudget
+						head, cause = t.head(ctx, a, it.Path, decode, nil), &overBudget
 					default:
-						cause = &noData
+						head, cause = t.head(ctx, a, it.Path, decode, nil), &noData
 					}
 				case unknownEncryption:
 					cause = &maybeEncrypted
@@ -799,9 +803,6 @@ items:
 		default:
 			if strings.Contains(mt, "javascript") || strings.Contains(mt, "ecmascript") {
 				t.active[blocks.ActFile]++
-			}
-			if err := ctx.Err(); err != nil {
-				return
 			}
 			m, _ := a.Get(it.Path)
 			name := clean.Label(path.Base(it.Path)) // a member's name may hold anything

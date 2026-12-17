@@ -249,7 +249,7 @@ func (a *mhtmlArchive) data(p *mpart) ([]byte, bool) {
 // head returns what the header of a picture says of how it is shown
 // (blocks.ImageRef.Stored), looked at once. What is decoded for it alone is
 // taken from the room for pictures.
-func (a *mhtmlArchive) head(p *mpart, data []byte) picture.Stored {
+func (a *mhtmlArchive) head(ctx context.Context, p *mpart, data []byte) picture.Stored {
 	if p.shown != nil {
 		return *p.shown
 	}
@@ -258,22 +258,18 @@ func (a *mhtmlArchive) head(p *mpart, data []byte) picture.Stored {
 		p.shown = &s
 		return s
 	}
-	s := blocks.StoredHead(func(n int) (data []byte, all bool) {
-		if !a.decode.TakePicture(0, picture.Floor+int64(n)) {
-			return nil, true
-		}
-		if p.cte == "base64" {
-			n = n / 3 * 4
-		}
-		data = p.body[:min(n, len(p.body))]
-		all = len(data) == len(p.body)
+	take := func(n int64) bool { return a.decode.TakePicture(0, picture.Floor+n) }
+	s := blocks.StoredHead(ctx, func(n int) (data []byte, all bool) {
 		switch p.cte {
 		case "base64":
-			data = rfc822.Base64(data)
+			return blocks.EncodedHead(p.body, n, take, rfc822.Base64)
 		case "quoted-printable":
-			data = quotedPrintable(data)
+			return blocks.EncodedHead(p.body, n, take, quotedPrintable)
 		}
-		return data, all
+		if data = p.body[:min(n, len(p.body))]; !take(int64(len(data))) {
+			return nil, true
+		}
+		return data, len(data) == len(p.body)
 	})
 	p.shown = &s
 	return s
@@ -485,10 +481,11 @@ func (e *Extractor) mhtml(ctx context.Context, doc *gofastcore.Document, src []b
 			img := &gofastcore.Image{ID: ref, MIME: rp.mediatype}
 			var head picture.Stored
 			if opts.Images != gofastcore.ImagesData {
-				head = a.head(rp, nil)
+				head = a.head(ctx, rp, nil)
 			} else if d, ok := a.data(rp); ok {
-				img.Data, head = d, a.head(rp, d)
+				img.Data, head = d, a.head(ctx, rp, d)
 			} else {
+				head = a.head(ctx, rp, nil)
 				part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 					gofastcore.DecodeLimitMessage("1 image has no data"))
 			}
@@ -540,7 +537,7 @@ func (e *Extractor) mhtml(ctx context.Context, doc *gofastcore.Document, src []b
 							overBudget++
 						}
 						return d, ok
-					}, Stored: func(data []byte) picture.Stored { return a.head(p, data) }}, true
+					}, Stored: func(data []byte) picture.Stored { return a.head(ctx, p, data) }}, true
 				},
 				internal: func(ref string) bool {
 					_, ok := a.find(ref)
@@ -740,10 +737,11 @@ func (e *Extractor) mhtmlRest(ctx context.Context, a *mhtmlArchive, shown map[in
 			img := &gofastcore.Image{ID: ref, MIME: p.mediatype}
 			var head picture.Stored
 			if opts.Images != gofastcore.ImagesData {
-				head = a.head(p, nil)
+				head = a.head(ctx, p, nil)
 			} else if d, ok := a.data(p); ok {
-				img.Data, head = d, a.head(p, d)
+				img.Data, head = d, a.head(ctx, p, d)
 			} else {
+				head = a.head(ctx, p, nil)
 				overBudget++
 			}
 			if !text.Take(gofastcore.BlockCost + len(ref)*2 + len(img.Data)) {

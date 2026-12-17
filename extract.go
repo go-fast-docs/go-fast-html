@@ -22,6 +22,7 @@ import (
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/css"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
+	"github.com/go-fast-docs/go-fast-html/internal/epub"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -557,15 +558,15 @@ type tally struct {
 	active        blocks.Acts
 	external      blocks.Refs
 	meta          metaCuts
-	charsets      []undecoded               // declared encodings not decoded, each once with the encoding read
-	charsetCount  map[undecoded]int         // how many pages declare each
-	transport     string                    // Extractor.Charset, when not decoded
-	cleaned       clean.Counts              // what cleaning did to document-level text: metadata, outline
-	detected      []string                  // encodings recognised from the bytes, each once
-	detectedCount map[string]int            // how many pages were read in each
-	stored        []gofastcore.Block        // for the stored part
-	marks         picture.Marks             // the pictures shown otherwise than they are stored
-	heads         map[string]picture.Stored // of an EPUB's pictures (head)
+	charsets      []undecoded                    // declared encodings not decoded, each once with the encoding read
+	charsetCount  map[undecoded]int              // how many pages declare each
+	transport     string                         // Extractor.Charset, when not decoded
+	cleaned       clean.Counts                   // what cleaning did to document-level text: metadata, outline
+	detected      []string                       // encodings recognised from the bytes, each once
+	detectedCount map[string]int                 // how many pages were read in each
+	stored        []gofastcore.Block             // for the stored part
+	marks         picture.Marks                  // the pictures shown otherwise than they are stored
+	heads         map[epub.Packed]picture.Stored // of an EPUB's pictures (head)
 }
 
 // undecoded is a label a page declares that names no encoding decoded
@@ -642,10 +643,12 @@ func (t *tally) sniffed(enc *charset.Result, chapter bool) error {
 }
 
 // pictures gives the pictures of the document their data as it shows them,
-// each once, at the first block that shows it.
+// each once, at the first block that shows it. It returns the error of a
+// context that has ended, also where there is nothing to give: what was read
+// before it may have stopped for that.
 func (t *tally) pictures(ctx context.Context, doc *gofastcore.Document, opts *gofastcore.Options) error {
 	if opts.Images != gofastcore.ImagesData {
-		return nil
+		return ctx.Err()
 	}
 	d := picture.NewDelivery(ctx, opts.Workers)
 	defer d.Close()

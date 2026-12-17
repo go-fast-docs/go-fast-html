@@ -2,6 +2,23 @@ package css
 
 import "testing"
 
+// TestImageOrientation: as Chromium and Firefox do, a value that they do
+// not know is passed over, and an earlier one stands.
+func TestImageOrientation(t *testing.T) {
+	for in, want := range map[string]string{
+		"None": "none", "none !important; image-orientation: from-image": "none",
+		"none; image-orientation: 90deg": "none", "none; image-orientation: from-image 90deg": "none",
+		"none; image-orientation:": "none", "none; image-orientation: flip !important": "none",
+		"flip !important; image-orientation: none": "none",
+		"none; image-orientation: revert":          "revert", "none; image-orientation: initial": "initial",
+		"none none": "", "0deg": "", "flip": "",
+	} {
+		if st := Parse("image-orientation: " + in); st.ImageOrientation != want {
+			t.Errorf("%s: %q, want %q", in, st.ImageOrientation, want)
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	st := Parse("DISPLAY: None; color: Transparent; font-size: 0; left: -9999px")
 	if st.Display != "none" || !st.ColorSet || st.ColorAlpha != 0 {

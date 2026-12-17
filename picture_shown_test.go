@@ -14,12 +14,14 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/picture"
 )
 
 // corners writes a JPEG of w by h with red, green, blue and yellow in its
@@ -299,6 +301,10 @@ func TestPictureUntouched(t *testing.T) {
 		`<div style="image-orientation:none"><img style="image-orientation: inherit" ` + src + `></div>`:           false,
 		`<svg style="image-orientation: none"><image href` + src[3:] + ` /></svg>`:                                 false,
 		`<div style="image-orientation:none"><img style="image-orientation: from-image" ` + src + `></div>`:        true,
+		`<div style="image-orientation:none"><img style="image-orientation: revert" ` + src + `></div>`:            false,
+		`<div style="image-orientation:none"><img style="image-orientation: 90deg" ` + src + `></div>`:             false,
+		`<div style="image-orientation:none"><img style="image-orientation: initial" ` + src + `></div>`:           true,
+		`<img style="image-orientation: 90deg" ` + src + `>`:                                                       true,
 		`<img style="transform: none" ` + src + `>`:                                                                true,
 		`<style>img { image-orientation: none }</style><img ` + src + `>`:                                          true,
 		`<div style="image-orientation:none"></div><img ` + src + `>`:                                              true,
@@ -464,6 +470,233 @@ func TestPictureAsShownCancelled(t *testing.T) {
 			t.Errorf("ended %d looks before the end: %v", left, err)
 		}
 	}
+}
+
+// TestHeaderPastLimit: how a picture is turned is read from its first 4 MiB
+// alone, in every container, so that its ID is the same with its data and
+// without: where its pixels begin further on it is given as it is stored,
+// which a warning says where it is turned.
+func TestHeaderPastLimit(t *testing.T) {
+	const far = 5 << 20
+	first, last := corners(t, 64, 32, 6, 0), corners(t, 64, 32, 6, far)
+	plain := corners(t, 64, 32, 0, far)
+	const exif = 2 + 36 // the first bytes of first, with its EXIF data
+	for _, p := range []struct {
+		name  string
+		data  []byte
+		turns bool // past the limit
+	}{
+		{"EXIF first", slices.Concat(first[:exif], plain[2:]), true},
+		{"EXIF last", last, true},
+		{"no EXIF", plain, false},
+		{"a PNG, EXIF last", cornersPNG(t, 64, 32, 6, far), true},
+	} {
+		done := map[string]bool{}
+		for _, c := range withPicture {
+			// With -short one document of each format, and two pictures.
+			if c.format == "html" || c.format == "md" || testing.Short() && (done[c.format] || !strings.HasPrefix(p.name, "EXIF")) {
+				continue
+			}
+			done[c.format] = true
+			file := c.file(t, p.data, `<img src="%s">`)
+			meta := images(extractAs(t, c.format, file, nil))
+			doc := extractAs(t, c.format, file, &gofastcore.Options{Images: gofastcore.ImagesData})
+			data := images(doc)
+			if len(meta) != len(data) || len(data) == 0 {
+				t.Fatalf("%s, %s: %d images, %d", c.name, p.name, len(meta), len(data))
+			}
+			for i := range data {
+				if meta[i].ID != data[i].ID || strings.HasSuffix(data[i].ID, "-r90") {
+					t.Errorf("%s, %s: ID %q, with data %q", c.name, p.name, meta[i].ID, data[i].ID)
+				}
+			}
+			if !bytes.Equal(data[0].Data, p.data) {
+				t.Errorf("%s, %s: not the bytes stored", c.name, p.name)
+			}
+			if said := countWarnings(doc, gofastcore.WarnImageAsStored); (said > 0) != p.turns {
+				t.Errorf("%s, %s: %d warnings", c.name, p.name, said)
+			}
+		}
+	}
+}
+
+func countWarnings(doc *gofastcore.Document, code string) (n int) {
+	all := slices.Clone(doc.Warnings)
+	for _, p := range doc.Parts {
+		all = append(all, p.Warnings...)
+	}
+	for _, w := range all {
+		if w.Code == code {
+			n++
+		}
+	}
+	return n
+}
+
+// TestPictureNoData: a picture whose data could not be read has the ID that
+// it has where its data is not asked for.
+func TestPictureNoData(t *testing.T) {
+	photo := append(corners(t, 64, 32, 6, 0), make([]byte, 50_000)...)
+	for _, c := range withPicture {
+		if c.format == "html" || c.format == "md" {
+			continue
+		}
+		file := c.file(t, photo, `<img src="%s">`)
+		opts := gofastcore.Options{Limits: gofastcore.Limits{MaxDecodedBytes: 20_000}}
+		meta := images(extractAs(t, c.format, file, &opts))
+		opts.Images = gofastcore.ImagesData
+		data := images(extractAs(t, c.format, file, &opts))
+		if len(meta) != c.times || len(data) == 0 || len(data) > len(meta) { // a chapter after a picture is past the limit too
+			t.Fatalf("%s: %d images, %d", c.name, len(meta), len(data))
+		}
+		for i := range data {
+			if data[i].Data != nil || meta[i].ID != data[i].ID || !strings.HasSuffix(meta[i].ID, "-r90") {
+				t.Errorf("%s: ID %q, with data asked for %q, %d bytes", c.name, meta[i].ID, data[i].ID, len(data[i].Data))
+			}
+		}
+	}
+	// A damaged member, shown by a chapter and not.
+	for _, page := range []string{`<img src="img/a.jpg"/>`, "<p>a</p>"} {
+		file := epubOf(t, page, "<p>b</p>", photo)
+		sum := string(binary.LittleEndian.AppendUint32(nil, crc32.ChecksumIEEE(photo)))
+		if !strings.Contains(file, sum) {
+			t.Fatal("no checksum")
+		}
+		file = strings.ReplaceAll(file, sum, "\x01\x02\x03\x04")
+		for _, mode := range []gofastcore.ImageMode{gofastcore.ImagesMeta, gofastcore.ImagesData} {
+			img := images(extractAs(t, "epub", file, &gofastcore.Options{Images: mode}))
+			if len(img) != 1 || img[0].Data != nil || img[0].ID != "OEBPS/img/a.jpg-r90" {
+				t.Errorf("a damaged member, images %d: %+v", mode, img)
+			}
+		}
+	}
+}
+
+// TestPictureHeadOnce: what an EPUB has decompressed for the orientation of
+// its pictures is each byte once, also of a member that has many names, and
+// no more than 4 MiB of one whose header does not end.
+func TestPictureHeadOnce(t *testing.T) {
+	endless := append([]byte{0xFF, 0xD8}, bytes.Repeat([]byte{0xFF, 0xEC, 0, 2}, 5<<20/4)...)
+	for _, c := range []struct {
+		name   string
+		data   []byte
+		names  int
+		member int64 // what one takes
+	}{
+		{"a header of 20,000 bytes", corners(t, 640, 320, 6, 20_000), 1, 64 << 10},
+		{"a header without end", endless, 1, 4 << 20},
+		{"the same of 384 names", endless, 384, 4 << 20},
+	} {
+		ctx, budget := gofastcore.WithDecodeBudget(t.Context(), gofastcore.Limits{}, 1<<30)
+		room := budget.PictureLeft()
+		file := epubOfNames(t, c.data, c.names)
+		doc, err := Extract(ctx, strings.NewReader(file), int64(len(file)), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(images(doc)); n != c.names {
+			t.Fatalf("%s: %d images", c.name, n)
+		}
+		if took := room - budget.PictureLeft(); took != c.member+picture.Floor {
+			t.Errorf("%s: %d bytes decompressed, want %d", c.name, took, c.member+picture.Floor)
+		}
+	}
+}
+
+// epubOfNames is an EPUB whose directory has one picture under many names,
+// shown by no chapter.
+func epubOfNames(t testing.TB, data []byte, names int) string {
+	t.Helper()
+	var items strings.Builder
+	for i := range names {
+		fmt.Fprintf(&items, `<item id="p%d" href="%04d.jpg" media-type="image/jpeg"/>`, i, i)
+	}
+	file := buildEPUB(t, "META-INF/container.xml", strings.ReplaceAll(container, "OEBPS/", ""), "content.opf",
+		`<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>`+
+			items.String()+`</manifest><spine><itemref idref="a"/></spine></package>`,
+		"a.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a</p></body></html>`, "0000.jpg", string(data))
+	// The picture is the last of the directory.
+	entry := bytes.LastIndex(file, []byte("PK\x01\x02"))
+	end := bytes.LastIndex(file, []byte("PK\x05\x06"))
+	if entry < 0 || end < entry || !bytes.Contains(file[entry:end], []byte("0000.jpg")) {
+		t.Fatal("not the picture")
+	}
+	one, tail := bytes.Clone(file[entry:end]), bytes.Clone(file[end:])
+	for i := 1; i < names; i++ {
+		file = append(file[:end], bytes.Replace(one, []byte("0000.jpg"), fmt.Appendf(nil, "%04d.jpg", i), 1)...)
+		end = len(file)
+	}
+	for _, at := range []int{8, 10} {
+		binary.LittleEndian.PutUint16(tail[at:], binary.LittleEndian.Uint16(tail[at:])+uint16(names-1))
+	}
+	binary.LittleEndian.PutUint32(tail[12:], binary.LittleEndian.Uint32(tail[12:])+uint32((names-1)*len(one)))
+	return string(append(file[:end], tail...))
+}
+
+// TestContainersCancelled: where the context ends while a file that holds
+// pictures is read, also while it looks at their headers or lists what its
+// pages do not show, Extract returns its error, and no document that lacks
+// something and does not say so.
+func TestContainersCancelled(t *testing.T) {
+	photo := corners(t, 64, 32, 6, 200_000)
+	for _, c := range withPicture {
+		if c.format != "epub" && c.format != "mht" && c.format != "ipynb" {
+			continue
+		}
+		file := c.file(t, photo, `<img src="%s">`)
+		for _, images := range []gofastcore.ImageMode{gofastcore.ImagesMeta, gofastcore.ImagesData} {
+			e, opts := &Extractor{Format: c.format}, &gofastcore.Options{Images: images, Workers: 1}
+			whole := &countedContext{Context: t.Context(), after: 1 << 30}
+			if _, err := e.Extract(whole, strings.NewReader(file), int64(len(file)), opts); err != nil {
+				t.Fatal(err)
+			}
+			step := int64(1)
+			if testing.Short() {
+				step = 5
+			}
+			for after := int64(0); after < whole.n.Load(); after += step {
+				ended := &countedContext{Context: t.Context(), after: after}
+				if _, err := e.Extract(ended, strings.NewReader(file), int64(len(file)), opts); !errors.Is(err, context.Canceled) {
+					t.Errorf("%s, images %d: ended at look %d of %d: %v", c.name, images, after, whole.n.Load(), err)
+				}
+			}
+		}
+	}
+}
+
+// TestHeaderCancelled: a context that ends while the header of a picture is
+// read, here one without end, ends that at the next step, and Extract
+// returns its error: what it has then is no whole document.
+func TestHeaderCancelled(t *testing.T) {
+	endless := append([]byte{0xFF, 0xD8}, bytes.Repeat([]byte{0xFF, 0xEC, 0, 2}, 1<<20/4)...)
+	for _, c := range withPicture {
+		if c.format == "html" || c.format == "md" {
+			continue
+		}
+		file := c.file(t, endless, `<img src="%s">`)
+		ctx, budget := gofastcore.WithDecodeBudget(t.Context(), gofastcore.Limits{}, 1<<30)
+		room := budget.PictureLeft()
+		ended := &endingContext{Context: ctx, over: func() bool { return budget.PictureLeft() < room }}
+		if _, err := (&Extractor{Format: c.format}).Extract(ended, strings.NewReader(file), int64(len(file)), nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if took := room - budget.PictureLeft(); took == 0 || took > 50_000 {
+			t.Errorf("%s: %d bytes decoded", c.name, took)
+		}
+	}
+}
+
+// endingContext ends once over is true.
+type endingContext struct {
+	context.Context
+	over func() bool
+}
+
+func (c *endingContext) Err() error {
+	if c.over() {
+		return context.Canceled
+	}
+	return nil
 }
 
 // countedContext ends after a number of looks at it (Err).
