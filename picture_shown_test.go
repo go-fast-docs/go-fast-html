@@ -516,6 +516,22 @@ func TestHeaderPastLimit(t *testing.T) {
 			if said := countWarnings(doc, gofastcore.WarnImageAsStored); (said > 0) != p.turns {
 				t.Errorf("%s, %s: %d warnings", c.name, p.name, said)
 			}
+			if p.turns {
+				const want = "the data of 1 image is not as the document shows it: the document turns or mirrors it, and what stands before its pixels is more than 4 MiB"
+				all := slices.Clone(doc.Warnings)
+				for _, part := range doc.Parts {
+					all = append(all, part.Warnings...)
+				}
+				var seen []string
+				for _, w := range all {
+					if w.Code == gofastcore.WarnImageAsStored {
+						seen = append(seen, w.Message)
+					}
+				}
+				if len(seen) != 1 || seen[0] != want {
+					t.Errorf("%s, %s: image.as_stored messages %q, want %q", c.name, p.name, seen, want)
+				}
+			}
 		}
 	}
 }

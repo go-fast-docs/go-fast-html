@@ -46,8 +46,8 @@ func TestStoredHead(t *testing.T) {
 		if turned := meta.Orientation != 0 && meta.Format != ""; asked != c.asked || turned != c.turned {
 			t.Errorf("pixels at %d: asked for %d, %+v", c.n, asked, meta)
 		}
-		// With no format Delivery gives it as it is stored, and says so.
-		if want := (picture.Stored{Width: 64, Height: 32, Orientation: all.Orientation}); !c.turned && all != want || c.turned && all != meta {
+		// With no format Delivery gives it as it is stored, and says why.
+		if want := (picture.Stored{Width: 64, Height: 32, Orientation: all.Orientation, Kept: pastHead}); !c.turned && all != want || c.turned && all != meta {
 			t.Errorf("pixels at %d: %+v, all of it %+v", c.n, meta, all)
 		}
 	}

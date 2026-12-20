@@ -17,14 +17,15 @@ import (
 //
 // How a picture is turned is read from its first maxHead bytes alone, so
 // that it has the same ID whether its data is asked for or not. One whose
-// pixels begin further on is not turned: with no format, it is given as it
-// is stored, and Delivery says so.
+// pixels begin further on is not turned: it is given as it is stored, and
+// Delivery says why (picture.Stored.Kept).
 func StoredPicture(data []byte) picture.Stored {
 	if len(data) >= maxHead {
 		if _, whole := picture.Orientation(data[:maxHead]); !whole {
 			s := storedPicture(data)
 			if s.Orientation != 0 {
 				s.Format = ""
+				s.Kept = pastHead
 			}
 			return s
 		}
@@ -75,6 +76,9 @@ func StoredHead(ctx context.Context, head func(n int) (data []byte, all bool)) p
 // nearly all of it the colour profile of a printing process, and the EXIF
 // data ends within the first 64 KiB.
 const maxHead = 4 << 20
+
+// pastHead says why a picture whose pixels begin past maxHead is given as it is stored.
+const pastHead = "what stands before its pixels is more than 4 MiB"
 
 // EncodedHead returns the first n bytes of a picture, or some more, that a
 // file holds as the text s, and whether those are all. decode decodes a
