@@ -18,6 +18,8 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
+	"github.com/go-fast-docs/go-fast-core/rfc822"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/jsonscan"
@@ -122,7 +124,7 @@ func (e *Extractor) notebook(ctx context.Context, doc *gofastcore.Document, src 
 		doc.Metadata.Extra["nbformat"] = strconv.Itoa(version) + "." + strconv.Itoa(minor)
 	}
 
-	r.pc = pageConfig{opts: opts, text: text, decode: decode, notebook: true,
+	r.pc = pageConfig{opts: opts, text: text, decode: decode, marks: &t.marks, notebook: true,
 		noDataElsewhere: func() int { return r.attachOver },
 		// An attachment is in the notebook, not loaded from elsewhere.
 		internal: func(ref string) bool { return strings.HasPrefix(ref, "attachment:") }}
@@ -169,6 +171,9 @@ func (e *Extractor) notebook(ctx context.Context, doc *gofastcore.Document, src 
 		stored := gofastcore.Part{Kind: gofastcore.PartStored, Number: 2, Blocks: t.stored}
 		stored.Finish()
 		doc.Parts = append(doc.Parts, stored)
+	}
+	if err := t.pictures(ctx, doc, opts); err != nil {
+		return nil, err
 	}
 	t.finish(doc)
 	return doc, nil
@@ -595,7 +600,7 @@ func (r *nbReader) attachments(i int, att map[string]map[string]json.RawMessage)
 			im := &nbImage{mime: mime, value: r.multiline(bundle[mime]), size: -1}
 			ref := blocks.ImageRef{ID: attachmentID(i, name), MIME: mime, Data: func() ([]byte, bool) {
 				return r.imageBytes(im)
-			}}
+			}, Stored: func(data []byte) picture.Stored { return r.head(im, data) }}
 			seen[name] = found{ref, true}
 			return ref, true
 		}
@@ -626,6 +631,26 @@ type nbImage struct {
 	size     int64
 	data     []byte
 	ok, done bool
+	// shown is what head found, once it has looked.
+	shown *picture.Stored
+}
+
+// head returns what the header of an attached image says of how it is
+// shown (blocks.ImageRef.Stored), looked at once. What is decoded for it
+// alone is taken from the room for pictures.
+func (r *nbReader) head(im *nbImage, data []byte) picture.Stored {
+	if im.shown == nil {
+		im.shown = &picture.Stored{}
+		if data != nil {
+			*im.shown = blocks.StoredPicture(data)
+		} else if im.mime != "image/svg+xml" {
+			take := func(n int64) bool { return r.decode.TakePicture(0, picture.Floor+n) }
+			*im.shown = blocks.StoredHead(r.ctx, func(n int) ([]byte, bool) {
+				return blocks.EncodedHead(im.value, n, take, func(s string) []byte { return rfc822.Base64([]byte(s)) })
+			})
+		}
+	}
+	return *im.shown
 }
 
 // imageBytes decodes an image of the notebook within the decode budget:
@@ -655,7 +680,9 @@ func (r *nbReader) imageBytes(im *nbImage) ([]byte, bool) {
 			im.data, im.ok = []byte(im.value), true
 		} else {
 			d, err := base64.RawStdEncoding.DecodeString(im.value)
-			im.data, im.ok = d, err == nil
+			if im.data, im.ok = d, err == nil; !im.ok {
+				r.head(im, nil) // its ID is the same without data
+			}
 		}
 		im.done = true
 		im.value = ""

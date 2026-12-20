@@ -1,12 +1,13 @@
 // Package css reads the declarations of an inline style attribute that
 // say how content is displayed: display, visibility, opacity, the alpha of
-// the text colour, and white-space. Nothing is measured or compared:
-// colours are read only for whether they are fully transparent. Stylesheets
-// are not read.
+// the text colour, white-space and image-orientation. Nothing is measured
+// or compared: colours are read only for whether they are fully
+// transparent. Stylesheets are not read.
 package css
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,14 @@ type Style struct {
 	ColorAlpha float64
 	ColorSet   bool
 	WhiteSpace string
+	// ImageOrientation is none for a picture shown as it is stored,
+	// whatever its EXIF data says, else one of orientations.
+	ImageOrientation string
 }
+
+// orientations are the values of image-orientation that browsers know. They
+// pass over any other, as the angles that a draft of it had.
+var orientations = []string{"none", "from-image", "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule"}
 
 // MaxLen bounds the length of a style attribute that is read; the rest is
 // ignored.
@@ -53,13 +61,16 @@ func Parse(s string) Style {
 		if i := strings.LastIndexByte(val, '!'); i >= 0 && strings.EqualFold(clean.TrimSpace(val[i+1:]), "important") {
 			val, imp = clean.TrimSpace(val[:i]), true
 		}
+		lv := strings.ToLower(val)
+		if prop == "image-orientation" && !slices.Contains(orientations, lv) {
+			continue // as browsers do, an earlier one stands
+		}
 		if important[prop] && !imp {
 			continue
 		}
 		if imp {
 			important[prop] = true
 		}
-		lv := strings.ToLower(val)
 		switch prop {
 		case "display":
 			st.Display = lv
@@ -77,6 +88,8 @@ func Parse(s string) Style {
 			}
 		case "white-space":
 			st.WhiteSpace = lv
+		case "image-orientation":
+			st.ImageOrientation = lv
 		}
 	}
 	return st

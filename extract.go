@@ -18,9 +18,11 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/css"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
+	"github.com/go-fast-docs/go-fast-html/internal/epub"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -493,7 +495,7 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 	part := gofastcore.Part{Kind: gofastcore.PartBody, Number: 1}
 	t := &tally{}
 	var fm frontMatter
-	pc := pageConfig{opts: opts, text: text, decode: decode, charset: e.Charset, frontMatter: &fm}
+	pc := pageConfig{opts: opts, text: text, decode: decode, marks: &t.marks, charset: e.Charset, frontMatter: &fm}
 	if format == "xhtml" {
 		// Read as HTML is, but for its self-closing tags, as an EPUB's
 		// chapters and MHTML's XHTML parts are.
@@ -543,6 +545,9 @@ func (e *Extractor) extract(ctx context.Context, r io.ReaderAt, size int64, opts
 		stored.Finish()
 		doc.Parts = append(doc.Parts, stored)
 	}
+	if err := t.pictures(ctx, doc, opts); err != nil {
+		return nil, err
+	}
 	t.finish(doc)
 	return doc, nil
 }
@@ -553,13 +558,15 @@ type tally struct {
 	active        blocks.Acts
 	external      blocks.Refs
 	meta          metaCuts
-	charsets      []undecoded        // declared encodings not decoded, each once with the encoding read
-	charsetCount  map[undecoded]int  // how many pages declare each
-	transport     string             // Extractor.Charset, when not decoded
-	cleaned       clean.Counts       // what cleaning did to document-level text: metadata, outline
-	detected      []string           // encodings recognised from the bytes, each once
-	detectedCount map[string]int     // how many pages were read in each
-	stored        []gofastcore.Block // for the stored part
+	charsets      []undecoded                    // declared encodings not decoded, each once with the encoding read
+	charsetCount  map[undecoded]int              // how many pages declare each
+	transport     string                         // Extractor.Charset, when not decoded
+	cleaned       clean.Counts                   // what cleaning did to document-level text: metadata, outline
+	detected      []string                       // encodings recognised from the bytes, each once
+	detectedCount map[string]int                 // how many pages were read in each
+	stored        []gofastcore.Block             // for the stored part
+	marks         picture.Marks                  // the pictures shown otherwise than they are stored
+	heads         map[epub.Packed]picture.Stored // of an EPUB's pictures (head)
 }
 
 // undecoded is a label a page declares that names no encoding decoded
@@ -633,6 +640,23 @@ func (t *tally) sniffed(enc *charset.Result, chapter bool) error {
 		t.detectedCount[label]++
 	}
 	return nil
+}
+
+// pictures gives the pictures of the document their data as it shows them,
+// each once, at the first block that shows it. It returns the error of a
+// context that has ended, also where there is nothing to give: what was read
+// before it may have stopped for that.
+func (t *tally) pictures(ctx context.Context, doc *gofastcore.Document, opts *gofastcore.Options) error {
+	if opts.Images != gofastcore.ImagesData {
+		return ctx.Err()
+	}
+	d := picture.NewDelivery(ctx, opts.Workers)
+	defer d.Close()
+	for i := range doc.Parts {
+		d.Part(&doc.Parts[i], &t.marks, nil)
+	}
+	d.End()
+	return ctx.Err()
 }
 
 // finish adds the document's warnings.
@@ -746,6 +770,7 @@ type pageConfig struct {
 	opts   *gofastcore.Options
 	text   *gofastcore.TextBudget
 	decode *gofastcore.DecodeBudget
+	marks  *picture.Marks // tally.marks
 	// xhtml reads self-closing tags as XML does (EPUB content, MHTML's
 	// XHTML parts, the xhtml format).
 	xhtml bool
@@ -950,7 +975,7 @@ func (e *Extractor) walk(ctx context.Context, page []byte, source func(int) int6
 	defer tree.Release()
 	res, err := blocks.Walk(ctx, tree.Root, blocks.Config{
 		Spans: opts.Spans, Images: opts.Images, Budget: pc.text, Decode: pc.decode, Source: source, Image: pc.image, Internal: pc.internal, Path: pc.path, Link: pc.link,
-		PageTargets: pc.pageTargets, PageStart: pc.pageStart, MaxDepth: e.MaxDepth, Values: pc.values,
+		PageTargets: pc.pageTargets, PageStart: pc.pageStart, MaxDepth: e.MaxDepth, Values: pc.values, Marks: pc.marks,
 	})
 	if err != nil {
 		return walked{}, err

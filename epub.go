@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/epub"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -354,8 +355,30 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 	if opts.Parts == (gofastcore.PartRange{}) && !cutShort {
 		e.manifestRest(ctx, a, pkg, opts, text, decode, doc, shown, locked, navPath, ncxPath, t)
 	}
+	if err := t.pictures(ctx, doc, opts); err != nil {
+		return nil, err
+	}
 	t.finish(doc)
 	return doc, nil
+}
+
+// head returns what the header of a picture in the archive says of how it
+// is shown (blocks.ImageRef.Stored), looked at once for each.
+func (t *tally) head(ctx context.Context, a *epub.Archive, name string, decode *gofastcore.DecodeBudget, data []byte) picture.Stored {
+	at := a.Packed(name)
+	s, ok := t.heads[at]
+	if !ok {
+		if data != nil {
+			s = blocks.StoredPicture(data)
+		} else {
+			a.Head(name, decode, func(first func(int) ([]byte, bool)) { s = blocks.StoredHead(ctx, first) })
+		}
+		if t.heads == nil {
+			t.heads = map[epub.Packed]picture.Stored{}
+		}
+		t.heads[at] = s
+	}
+	return s
 }
 
 // xmlRepairs warns of what reading XML members of the archive (the
@@ -571,7 +594,7 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 	}
 	overBudget := 0 // images whose data passed the decode budget
 	encImages := 0  // images encryption.xml lists, whose data is not read
-	pc := pageConfig{opts: opts, text: text, decode: decode, chapter: true,
+	pc := pageConfig{opts: opts, text: text, decode: decode, marks: &t.marks, chapter: true,
 		xhtml: it.MediaType != "text/html",
 		image: func(src string) (blocks.ImageRef, bool) {
 			p, ok := epub.Resolve(it.Path, src)
@@ -593,6 +616,11 @@ func (e *Extractor) chapter(ctx context.Context, a *epub.Archive, pkg *epub.Pack
 					overBudget++
 				}
 				return d, err == nil
+			}, Stored: func(data []byte) picture.Stored {
+				if locked(p) != "" {
+					return picture.Stored{}
+				}
+				return t.head(ctx, a, p, decode, data)
 			}}, true
 		},
 		internal: func(ref string) bool {
@@ -723,25 +751,34 @@ func (e *Extractor) manifestRest(ctx context.Context, a *epub.Archive, pkg *epub
 items:
 	for i := range pkg.Manifest {
 		it := &pkg.Manifest[i]
+		if ctx.Err() != nil {
+			return // and so does the extraction, with the error
+		}
 		kind := restKind(a, it, opts, spine, shown, navPath, ncxPath)
 		mt := it.MediaType
 		switch kind {
 		case restNone:
 			continue
 		case restImage:
-			img := &gofastcore.Image{ID: memberName(it.Path), MIME: mt}
+			name := memberName(it.Path)
+			img := &gofastcore.Image{ID: name, MIME: mt}
+			var head picture.Stored
 			var cause *int // why the image has no data, counted once it is listed
-			if opts.Images == gofastcore.ImagesData {
+			if opts.Images != gofastcore.ImagesData {
+				if locked(it.Path) == "" {
+					head = t.head(ctx, a, it.Path, decode, nil)
+				}
+			} else {
 				switch alg := locked(it.Path); alg {
 				case "":
 					d, err := a.Read(it.Path, decode, -1)
 					switch {
 					case err == nil:
-						img.Data = d
+						img.Data, head = d, t.head(ctx, a, it.Path, decode, d)
 					case errors.Is(err, epub.ErrBudget):
-						cause = &overBudget
+						head, cause = t.head(ctx, a, it.Path, decode, nil), &overBudget
 					default:
-						cause = &noData
+						head, cause = t.head(ctx, a, it.Path, decode, nil), &noData
 					}
 				case unknownEncryption:
 					cause = &maybeEncrypted
@@ -750,14 +787,15 @@ items:
 				}
 			}
 			b := gofastcore.Block{Kind: gofastcore.KindImage, Image: img,
-				Attrs: map[string]string{gofastcore.AttrStored: StoredManifestItem, gofastcore.AttrName: img.ID}}
+				Attrs: map[string]string{gofastcore.AttrStored: StoredManifestItem, gofastcore.AttrName: name}}
 			if hasProperty(it.Properties, "cover-image") || pkg.Meta["cover"] == it.ID {
 				b.Text = "cover"
 			}
-			if !text.Take(gofastcore.BlockCost + len(img.ID)*2 + len(img.Data)) {
+			if !text.Take(gofastcore.BlockCost + len(name)*2 + len(img.Data)) {
 				cutAt = i
 				break items
 			}
+			t.marks.PlaceWeb(img, head, false)
 			stored.Blocks = append(stored.Blocks, b)
 			if cause != nil {
 				*cause++
@@ -765,9 +803,6 @@ items:
 		default:
 			if strings.Contains(mt, "javascript") || strings.Contains(mt, "ecmascript") {
 				t.active[blocks.ActFile]++
-			}
-			if err := ctx.Err(); err != nil {
-				return
 			}
 			m, _ := a.Get(it.Path)
 			name := clean.Label(path.Base(it.Path)) // a member's name may hold anything

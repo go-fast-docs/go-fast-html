@@ -328,7 +328,7 @@ func (b *builder) insert(t *lexer.Token, ns NS, void bool) *Node {
 
 func (b *builder) insertAt(t *lexer.Token, ns NS, void bool, parent, ref *Node, pst *state, attach bool) *Node {
 	st := pst.child(t.Name, ns, t.Attrs, b.style(t.Attrs))
-	n := b.node(Node{Type: ElementNode, Name: t.Name, NS: ns, Attrs: t.Attrs, Start: t.Start, End: t.End, Display: st.display(), WS: st.ws})
+	n := b.node(Node{Type: ElementNode, Name: t.Name, NS: ns, Attrs: t.Attrs, Start: t.Start, End: t.End, Display: st.display(), WS: st.ws, Untouched: st.flags&untouched != 0})
 	box := parent
 	if attach {
 		b.attach(parent, n, ref)

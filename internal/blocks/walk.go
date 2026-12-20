@@ -17,6 +17,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -55,6 +56,9 @@ type Config struct {
 	// value starts in the page (md.HTML.Values): the reader of the
 	// attribute there reads Value.
 	Values []md.Value
+	// Marks keeps which pictures of the page's file are shown otherwise
+	// than they are stored.
+	Marks *picture.Marks
 	// MaxDepth bounds element nesting, counted through iframe srcdoc
 	// documents into the page; zero means dom.DefaultMaxDepth.
 	MaxDepth int
@@ -256,6 +260,11 @@ type walker struct {
 	// when that is an absolute address (containerRef).
 	opaque   bool
 	dataBase *url.URL
+	// base is the address of the web the document's first <base href>
+	// gives, that of the document around it in a srcdoc document without
+	// one; baseRead is set once that element has been read.
+	base     *url.URL
+	baseRead bool
 	// longIDs holds the elements whose id was too long to be an anchor,
 	// to count each once.
 	longIDs map[*dom.Node]bool
@@ -471,7 +480,11 @@ func (w *walker) element(n *dom.Node) {
 		}
 		w.srcRef(n, "src", RefResource)
 		return
-	case "base", "basefont", "col", "colgroup", "param", "wbr", "keygen":
+	case "base":
+		w.baseRef(n)
+		w.srcRef(n, "src", RefResource)
+		return
+	case "basefont", "col", "colgroup", "param", "wbr", "keygen":
 		w.srcRef(n, "src", RefResource)
 		return
 	case "script":
@@ -807,7 +820,7 @@ func (w *walker) emitBlock(x waiting) {
 		cost += gofastcore.CellCost + len(s.Href)
 	}
 	if b.Image != nil {
-		cost += len(b.Image.ID) + len(b.Image.Href) + len(b.Image.Data)
+		cost += len(b.Image.ID) + len(b.Image.Src) + len(b.Image.Href) + len(b.Image.Data)
 	}
 	if !w.cfg.Budget.Take(cost) {
 		w.res.Cut = true
@@ -938,10 +951,13 @@ func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data b
 	}
 	frame, fs, fe, depth := w.frame, w.frameStart, w.frameEnd, w.frameDepth
 	opaque, dataBase := w.opaque, w.dataBase
+	pageBase, baseRead := w.base, w.baseRead
+	w.baseRead = false
 	w.frame, w.frameStart, w.frameEnd = outer, start, end
 	w.frameDepth = base
 	if data {
 		w.opaque, w.dataBase = true, docBase(tree.Root)
+		w.base = nil
 	}
 	// A link's address is made anew: the same address may name another
 	// thing in this document (linkRef).
@@ -956,6 +972,7 @@ func (w *walker) frameDoc(n *dom.Node, start, end int, doc []byte, xhtml, data b
 	}
 	w.frame, w.frameStart, w.frameEnd, w.frameDepth = frame, fs, fe, depth
 	w.opaque, w.dataBase = opaque, dataBase
+	w.base, w.baseRead = pageBase, baseRead
 	w.lastHref, w.lastRef = "", ""
 }
 

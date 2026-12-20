@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -202,28 +203,72 @@ func (w *walker) image(n *dom.Node) {
 			if w.cfg.Images == gofastcore.ImagesData {
 				img.Data = bytes
 			}
+			w.place(img, n, StoredPicture(bytes))
 		default:
 			w.res.ImageData++
 		}
 	} else if ref, ok := w.resolveImage(n, src); ok {
 		img.ID, img.MIME = ref.ID, ref.MIME
-		if w.cfg.Images == gofastcore.ImagesData {
-			if d, ok := ref.Data(); ok {
-				img.Data = d
-			} else {
-				w.res.ImageData++
-			}
+		var stored picture.Stored
+		if w.cfg.Images != gofastcore.ImagesData {
+			stored = ref.Stored(nil)
+		} else if d, ok := ref.Data(); ok {
+			img.Data, stored = d, ref.Stored(d)
+		} else {
+			stored = ref.Stored(nil)
+			w.res.ImageData++
 		}
+		w.place(img, n, stored)
 	} else if src != "" {
 		img.ID = cleanRef(src)
 		if len(img.ID) > 2048 {
 			sum := sha256.Sum256([]byte(src))
 			img.ID = "sha256:" + hex.EncodeToString(sum[:16])
+		} else {
+			img.Src = w.webAddress(img.ID)
 		}
 	}
 	text, cleaned := cleanProse(alt, true)
 	w.later(gofastcore.Block{Kind: gofastcore.KindImage, Text: text, Image: img,
 		Display: n.Display, Loc: w.loc(n.Start, n.End, w.anchorOf(n))}, cleaned)
+}
+
+// baseRef reads the address a document's first <base href> gives it.
+func (w *walker) baseRef(n *dom.Node) {
+	href, ok := n.Attr("href")
+	if !ok || w.baseRead {
+		return
+	}
+	w.baseRead = true
+	if len(href) > 2048 {
+		return // it would be written once more with each picture
+	}
+	if u, err := url.Parse(clean.TrimSpace(href)); err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") {
+		w.base = u
+	}
+}
+
+// webAddress is the address of the web of a picture that a document names
+// by an address with no scheme: relative to its <base href>; without one,
+// "//host/a.png" is taken as https, which nearly every host answers to (a
+// browser takes the scheme the page came by, which a file does not say).
+// It is "" for any other address, which names a file beside the page, if
+// it is one, and can be opened from there alone.
+func (w *walker) webAddress(ref string) string {
+	if hasAnyScheme(ref) {
+		return ""
+	}
+	if w.base == nil {
+		if strings.HasPrefix(ref, "//") && len(ref) > 2 && ref[2] != '/' {
+			return "https:" + ref
+		}
+		return ""
+	}
+	u, err := url.Parse(ref)
+	if err != nil {
+		return ""
+	}
+	return w.base.ResolveReference(u).String()
 }
 
 // altNote emits, with ImagesNone, the alt text of an image as a note
@@ -259,6 +304,10 @@ type ImageRef struct {
 	ID, MIME string
 	// Data reads the image's bytes, within the decode budget.
 	Data func() ([]byte, bool)
+	// Stored is StoredPicture of those bytes, looked at once however many
+	// blocks show the image. data is what Data returned, or nil where it
+	// was not called or failed: then no more is read than it needs.
+	Stored func(data []byte) picture.Stored
 }
 
 // resolveImage resolves an img's address in the container, and when its

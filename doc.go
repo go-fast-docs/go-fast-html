@@ -23,7 +23,9 @@
 // chapter. Script and style text, hidden form values and, in an EPUB,
 // images no chapter shows go to a part of kind stored after them when the
 // whole document is read. Blocks carry their byte range in the source
-// (Loc.Offset, Loc.Length) and the id of their element (Loc.Anchor).
+// (Loc.Offset, Loc.Length) and the id of their element (Loc.Anchor). With
+// Options.Images ImagesData, the data of a picture shown more than once is
+// at the first block that shows it; the others have its Image.ID alone.
 //
 // Everything is extracted. Where the page declares, in an attribute or in
 // inline style, that text is not displayed or has no ink, the blocks carry
