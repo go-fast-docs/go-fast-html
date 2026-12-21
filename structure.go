@@ -248,6 +248,8 @@ type dSplitter struct {
 	// cuts names the table the text budget ended in, when it keeps rows
 	// (table).
 	cuts warn.TableCuts
+	// longPath: a path was longer than maxPath, and left out.
+	longPath bool
 	// cleaned is what cleaning did to the text given.
 	cleaned clean.Counts
 	// doc is the number of the YAML document being read, in a file of
@@ -987,13 +989,19 @@ func (s *dSplitter) addRow(p *dFrame, u dUnit) {
 // than maxPath. The paths are slices of one string, made at its length.
 func (s *dSplitter) rowPaths(p *dFrame, rows []dRow, locs []gofastcore.Location) {
 	fp := s.framePath(p)
-	if p.pathLong || len(rows) == 0 {
+	if len(rows) == 0 {
+		return
+	}
+	if p.pathLong {
+		s.longPath = true
 		return
 	}
 	size := 0
 	for _, u := range rows {
 		if n := len(fp) + 2 + decimalLen(u.index); n <= maxPath {
 			size += n
+		} else {
+			s.longPath = true
 		}
 	}
 	var b strings.Builder
@@ -1614,6 +1622,7 @@ func (s *dSplitter) path(p *dFrame, u dUnit) string {
 func (s *dSplitter) pathBytes(p *dFrame, u dUnit) (string, []byte) {
 	fp := s.framePath(p)
 	if p.pathLong {
+		s.longPath = true
 		return "", nil
 	}
 	path, b, _ := s.joinPathBytes(fp, p, u)
@@ -1665,6 +1674,7 @@ func (s *dSplitter) joinPathBytes(fp string, p *dFrame, u dUnit) (path string, b
 	if fp == "" && p.obj && u.hasKey && u.key.set && plainKey(u.key.s) {
 		// A key the reader made a string, alone: the path is that string.
 		if len(u.key.s) > maxPath {
+			s.longPath = true
 			return "", nil, false
 		}
 		return u.key.s, nil, true
@@ -1672,6 +1682,7 @@ func (s *dSplitter) joinPathBytes(fp string, p *dFrame, u dUnit) (path string, b
 	b, ok = s.appendSegment(append(s.pathBuf[:0], fp...), p, u, fp == "")
 	s.pathBuf = b
 	if !ok || len(b) > maxPath {
+		s.longPath = true
 		return "", nil, false
 	}
 	return "", b, true

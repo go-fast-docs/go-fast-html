@@ -110,6 +110,10 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 			part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 				textCutMessage(part.Kind, s.cuts)+" ("+count(dataLinesFrom(decoded, s.notRead()), "line", "lines")+" not read)")
 		}
+		if s.longPath {
+			part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
+				fmt.Sprintf("a member has a path longer than %d bytes, not used as Loc.Anchor, nor is any below it: blocks and rows there have none", maxPath))
+		}
 		if s.rawLines > 0 {
 			// The lines are kept as written: nothing is left out, and
 			// the message says where they are.

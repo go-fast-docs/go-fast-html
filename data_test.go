@@ -250,7 +250,9 @@ func FuzzData(f *testing.F) {
 					}
 				case gofastcore.KindTable:
 					for r, rl := range bl.Table.RowLocs[1:] {
-						if rl.Offset < l.Offset || rl.Offset+rl.Length > end || rl.Anchor == "" {
+						// A row has its path, but one longer than a path
+						// may be, which the document then says.
+						if rl.Offset < l.Offset || rl.Offset+rl.Length > end || rl.Anchor == "" && !longPathWarned(doc) {
 							t.Fatalf("block %d row %d at %+v", i, r+1, rl)
 						}
 					}
@@ -473,5 +475,54 @@ func TestDataYAMLFlowPairComments(t *testing.T) {
 	doc = dataDoc(t, "b.yaml", src, nil)
 	if bl := doc.Parts[0].Blocks; len(bl) != 2 || src[bl[0].Loc.Offset:bl[0].Loc.Offset+bl[0].Loc.Length] != "a:\n  - [x]\n  # c" {
 		t.Errorf("block collection: %+v", bl)
+	}
+}
+
+// longPathWarned reports whether doc says that a path was left out for
+// its length.
+func longPathWarned(doc *gofastcore.Document) bool {
+	for _, p := range doc.Parts {
+		for _, w := range p.Warnings {
+			if w.Code == gofastcore.WarnLimitExceeded && strings.Contains(w.Message, "has a path longer than") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestLongPathSaid: a path longer than 1,024 bytes is left out as
+// Loc.Anchor, of a block and of the rows of a table, and the part says so;
+// a document whose paths all fit says nothing.
+func TestLongPathSaid(t *testing.T) {
+	// Records under twelve keys, one in the other: of 100 bytes each their
+	// path is longer than a path may be.
+	records := func(key string) string {
+		var b strings.Builder
+		for depth := range 12 {
+			b.WriteString(strings.Repeat(" ", depth) + key + ":\n")
+		}
+		for i := range 2500 {
+			fmt.Fprintf(&b, "%s- {a: %d, b: 2}\n", strings.Repeat(" ", 12), i)
+		}
+		return b.String()
+	}
+	doc := dataDoc(t, "w.yaml", records(strings.Repeat("k", 100)), nil)
+	rows := 0
+	for _, b := range doc.Parts[0].Blocks {
+		if b.Kind != gofastcore.KindTable {
+			continue
+		}
+		for _, rl := range b.Table.RowLocs[1:] {
+			if rows++; rl.Anchor != "" {
+				t.Errorf("row at %q", rl.Anchor)
+			}
+		}
+	}
+	if rows != 2500 || !longPathWarned(doc) {
+		t.Errorf("%d rows, warnings %+v", rows, doc.Parts[0].Warnings)
+	}
+	if doc := dataDoc(t, "w.yaml", records("key"), nil); longPathWarned(doc) {
+		t.Errorf("warnings %+v", doc.Parts[0].Warnings)
 	}
 }
