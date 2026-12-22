@@ -373,12 +373,12 @@ func TestSharedFlagHelp(t *testing.T) {
 	}
 	help := strings.Join(strings.Fields(errs.String()), " ")
 	for _, want := range []string{
-		"-format string what to print: json, markdown or text (default \"json\")",
+		"-format string what to print: json, markdown, html or text (default \"json\")",
 		"-o string write to this file instead of standard output",
-		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, in JSON), files (saved to files, which Markdown and JSON link to) or none (no block for a picture; its alternative text is kept as a note); a page's picture is most often an address, which is not fetched, and has bytes only where the file holds them (default \"meta\")",
+		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, in JSON), files (saved to files, which Markdown, HTML and JSON link to) or none (no block for a picture; its alternative text is kept as a note); a page's picture is most often an address, which is not fetched, and has bytes only where the file holds them (default \"meta\")",
 		"-images-dir string the folder pictures are saved to, which stands for -images files; without it, one beside the output: report.images for -o report.md. A picture has one file, named after its content, and no file there is ever replaced",
-		"-spans report bold, italic and the like, and links, as spans (in Markdown, which writes them, on unless -spans=false is given)",
-		"-emphasis in Markdown, write what is bold, italic, struck out, code, superscript or subscript as such, and escape the characters of the text that would be read as markup within a line; -emphasis=false leaves both out and keeps the links (default true)",
+		"-spans report bold, italic and the like, and links, as spans (in Markdown and HTML, which write them, on unless -spans=false is given)",
+		"-emphasis in Markdown and HTML, write what is bold, italic, struck out, code, superscript or subscript as such, and in Markdown escape the characters of the text that would be read as markup within a line; -emphasis=false leaves both out and keeps the links (default true)",
 		"-max-input-bytes int size of a file read (0: the default, 256 MiB; -1: no limit)",
 		"-max-decoded-bytes int bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)",
 		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)",
