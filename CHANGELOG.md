@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.0 (2026-12-22)
+
+- **The command writes HTML**: `-format html`, a page for one document and one page of all for several. It has what the Markdown has,
+  and merged cells, underlining, the numbers of a list and the places that links lead to (go-fast-core's README, HTML).
+  `-fragment` writes an `<article>` in place of a page, and with `-images files` or `data` drawings of Windows (WMF, EMF) are SVG.
+- go-fast-core is v0.14.0. Its room for making pictures as the document shows them is 16 times `MaxDecodedBytes`, from 8.
+- JSON and YAML: a path longer than 1,024 bytes was left out as `Loc.Anchor`, with every path below it, and nothing said so: blocks and rows of tables there had no path. The part now has a warning `limit.exceeded` for it. Found by the nightly fuzzing of `FuzzData`, whose check of the rows now allows a row without a path where the document says that; the input is kept. New `TestLongPathSaid`.
+
 ## v0.18.0 (2026-12-20)
 
 - **Pins go-fast-core v0.12.1 (from v0.10.0)**: `gofasthtml` takes its shared flags for formatting and pictures (README; go-fast-core's README, Inline Markdown, Images and Commands).
