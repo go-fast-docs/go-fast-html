@@ -68,7 +68,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	flags := flag.NewFlagSet("gofasthtml", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var (
-		format   = flags.String("format", "json", "what to print: json, markdown or text")
+		format   = flags.String("format", "json", "what to print: json, markdown, html or text")
 		as       = flags.String("as", "", "read every input as html, xhtml, md, txt, epub, csv, tsv, ipynb, json, yaml, mht, srt or vtt (default: by extension, else by content)")
 		delim    = flags.String("delimiter", "", "the delimiter of csv and tsv input: one character, or \\t or tab for tab (default: a sep= first line, else tab for tsv, else sniffed for csv); a sep= first line overrides it")
 		noQuotes = flags.Bool("no-quotes", false, "read csv and tsv input with no quoting: a quote is a character like any other, and fields and rows end only at the delimiter and line ends")
@@ -112,8 +112,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		flags.Usage()
 		return 2
 	}
-	if *format != "json" && *format != "markdown" && *format != "text" {
-		return fail("unknown format %q: json, markdown or text", *format)
+	if *format != "json" && *format != "markdown" && *format != "html" && *format != "text" {
+		return fail("unknown format %q: json, markdown, html or text", *format)
 	}
 	switch *as {
 	case "", "html", "xhtml", "md", "txt", "epub", "csv", "tsv", "ipynb", "json", "yaml", "mht", "srt", "vtt":
@@ -246,6 +246,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(inputs) == 1 {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
+	// HTML: a page for one document, one page of all for several.
+	page := gofastcore.NewHTMLStream(w, render, len(inputs) == 1 && !renderFlags.Separate())
 
 	written := 0
 	for _, path := range inputs {
@@ -264,7 +266,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			fctx, timed := startFile(ctx, *timeout)
 			doc, err = extractor.ExtractFile(fctx, path, &o)
 			err = timed(err)
-			if err == nil && *format == "markdown" {
+			if err == nil && (*format == "markdown" || *format == "html") {
 				to := ""
 				if *output != "" {
 					to = filepath.Dir(*output)
@@ -304,6 +306,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 				if err = d.WriteJSON(w, o); err == nil {
 					err = w.WriteByte('\n')
 				}
+			case "html":
+				name := ""
+				if i == 0 {
+					name = path // an embedded document begins with the line that names it
+				}
+				err = page.Write(d, name)
 			case "markdown":
 				if i > 0 {
 					fmt.Fprintln(w)
@@ -340,6 +348,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return 1
 		}
 		written++
+	}
+	if *format == "html" {
+		err := page.Close()
+		if err == nil {
+			err = w.Flush()
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "gofasthtml: %v\n", err)
+			return 1
+		}
 	}
 	return status
 }
