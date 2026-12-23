@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.19.1 (2026-12-23)
+
+- **On go-fast-core v0.15.0.** What the library reads and writes is
+  unchanged. `Options.Rounded`, new in core, is passed on to embedded
+  documents: spreadsheets now have every digit their files store, and the
+  option gives the numbers as the cells show them.
+
 ## v0.19.0 (2026-12-22)
 
 - **The command writes HTML**: `-format html`, a page for one document and one page of all for several. It has what the Markdown has,
