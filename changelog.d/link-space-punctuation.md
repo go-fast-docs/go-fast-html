@@ -1,0 +1,2 @@
+- **No space is put between a link and the punctuation after it.** The space between two links with nothing between them (v0.20.0) also came before a second link that has no text, such as an icon, or that begins with a comma: `Naiktari ,Pratima` is `Naiktari,Pratima` again.
+  - New cases in `TestAdjacentLinks`; they failed before the change.

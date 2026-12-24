@@ -18,6 +18,15 @@ func TestAdjacentLinks(t *testing.T) {
 		{`<p><b>pre</b><a href="/c">fix</a></p>`, "prefix"},
 		{`<p>10<a href="/c">20</a></p>`, "1020"},
 		{`<table><tr><td><a href="/1">1</a><a href="/2">2</a></td><td>x</td></tr></table>`, "1 2|x"},
+		// A link with no text, or that begins with the punctuation that ends
+		// what is before it, is not set apart from it.
+		{`<p>Daya<a href="#n1"><sup>1,</sup></a><a href="https://orcid.org/1"><img src="s.jpg" alt="symbol"></a>, Leathwhite</p>`, "Daya1,, Leathwhite\nsymbol"},
+		{`<p><a href="/n">Naiktari</a><a href="#c"><sup>,</sup></a>Pratima</p>`, "Naiktari,Pratima"},
+		{`<p><a href="/n">rodo.html</a><a href="/m"> . </a></p>`, "rodo.html ."},
+		{`<p><a href="/n">rodo.html</a><a href="/m"><b></b><b>.</b></a></p>`, "rodo.html."},
+		{`<p><a href="/1">1</a><a href="/i"><img src="s.jpg"></a><a href="/2">2</a></p>`, "1 2\n"},
+		{`<p><a href="/9">9</a><a href="/m">...</a><a href="/20">20</a></p>`, "9 ... 20"},
+		{`<p><a href="/j">Java</a><a href="/n">.NET</a><a href="/p">(PHP)</a></p>`, "Java .NET (PHP)"},
 	} {
 		for _, spans := range []bool{false, true} {
 			doc := extract(t, c.src, &gofastcore.Options{Spans: spans})
