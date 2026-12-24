@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 	"unsafe"
 
@@ -750,7 +751,9 @@ func (w *walker) inline(n *dom.Node, style gofastcore.Style) {
 // nothing between them where a page shows the two apart by their style
 // alone, and their texts would run together: a link to another address
 // ("52" and "53" of a row of pages), or a digit before a digit (a price
-// and the name of a car, "$27,879" and "2026 Corolla").
+// and the name of a car, "$27,879" and "2026 Corolla"). A link with no
+// text, such as an icon, has nothing to set apart, and one that begins
+// with the punctuation that ends what is before it belongs to it.
 func apart(n *dom.Node, href string) bool {
 	p := n.Prev
 	if p == nil || p.Type != dom.ElementNode || p.NS != dom.HTML || href == "" {
@@ -758,7 +761,9 @@ func apart(n *dom.Node, href string) bool {
 	}
 	if p.Name == "a" {
 		if to, ok := p.Attr("href"); ok && clean.TrimSpace(to) != href {
-			return true
+			left := 64
+			text := leadingText(n, &left)
+			return left == 0 || text != "" && !endsBefore(text)
 		}
 	}
 	before := edgeText(p, false)
@@ -767,6 +772,37 @@ func apart(n *dom.Node, href string) bool {
 	}
 	after := edgeText(n, true)
 	return after != "" && isDigit(after[0])
+}
+
+// leadingText returns the first text in n that is not white space, from
+// its first character on, or "" where there is none. It looks at no more
+// than *left nodes, and leaves 0 there when it stopped for that.
+func leadingText(n *dom.Node, left *int) string {
+	for c := n.FirstChild; c != nil && *left > 0; c = c.Next {
+		*left--
+		text := ""
+		if c.Type == dom.TextNode {
+			text = clean.TrimSpace(c.Text)
+		} else if c.Type == dom.ElementNode {
+			text = leadingText(c, left)
+		}
+		if text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// endsBefore reports whether text begins with punctuation that closes what
+// is before it: a comma or a full stop, but not the one of ".NET" or the
+// dots of "...".
+func endsBefore(text string) bool {
+	r, size := utf8.DecodeRuneInString(text)
+	if !strings.ContainsRune(",.;:!?)]}»”", r) {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(text[size:])
+	return next != r && !unicode.IsLetter(next) && !unicode.IsDigit(next)
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
