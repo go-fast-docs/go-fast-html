@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.20.0 (2026-12-24)
+
+- **Links with nothing between them do not run together.** Where two links to different addresses follow each other with no white space, as in a menu or a row of page numbers that a style sheet sets apart, there is a space between their texts: `Contact About Services` was `ContactAboutServices`, and `52 53` was `5253`. It is so too where a link that begins with a digit follows an element that ends with one: `$27,879 2026 Corolla` was `$27,8792026 Corolla`. Two links to one address, and a link after text, are joined as before.
+  - 1,144 of 6,000 web pages of the benchmark change. No word is lost, but a browser's own text runs such links together too, so the words of these pages agree less with it: 97.6 % were found, 99.2 % before.
+  - New `TestAdjacentLinks`; it failed before the change.
+- **The numbers of an ordered list in a table cell are in the cell's text**, `1. ` before each item. A cell is one text, and they were lost.
+  - New `TestOrderedListInACell`; it failed before the change.
+- Built on go-fast-core v0.15.1.
+
 ## v0.19.1 (2026-12-23)
 
 - **On go-fast-core v0.15.0.** What the library reads and writes is
