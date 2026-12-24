@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.20.1 (2026-12-24)
+
+- **No space is put between a link and the punctuation after it.** The space between two links with nothing between them (v0.20.0) also came before a second link that has no text, such as an icon, or that begins with a comma: `Naiktari ,Pratima` is `Naiktari,Pratima` again.
+  - New cases in `TestAdjacentLinks`; they failed before the change.
+
 ## v0.20.0 (2026-12-24)
 
 - **Links with nothing between them do not run together.** Where two links to different addresses follow each other with no white space, as in a menu or a row of page numbers that a style sheet sets apart, there is a space between their texts: `Contact About Services` was `ContactAboutServices`, and `52 53` was `5253`. It is so too where a link that begins with a digit follows an element that ends with one: `$27,879 2026 Corolla` was `$27,8792026 Corolla`. Two links to one address, and a link after text, are joined as before.
