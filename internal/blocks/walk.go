@@ -654,6 +654,9 @@ func (w *walker) inline(n *dom.Node, style gofastcore.Style) {
 	if n.NS == dom.HTML && n.Name == "a" {
 		href, _ = n.Attr("href")
 		href = clean.TrimSpace(href)
+		if apart(n, href) {
+			b.space()
+		}
 		if isNoteRef(n) {
 			text, ok := elementText(n, 64)
 			if !ok || len(text) > 64 {
@@ -741,6 +744,47 @@ func (w *walker) inline(n *dom.Node, style gofastcore.Style) {
 	if anchored != 0 {
 		b.closeAnchor(anchored)
 	}
+}
+
+// apart reports whether the link n, to href, follows another element with
+// nothing between them where a page shows the two apart by their style
+// alone, and their texts would run together: a link to another address
+// ("52" and "53" of a row of pages), or a digit before a digit (a price
+// and the name of a car, "$27,879" and "2026 Corolla").
+func apart(n *dom.Node, href string) bool {
+	p := n.Prev
+	if p == nil || p.Type != dom.ElementNode || p.NS != dom.HTML || href == "" {
+		return false
+	}
+	if p.Name == "a" {
+		if to, ok := p.Attr("href"); ok && clean.TrimSpace(to) != href {
+			return true
+		}
+	}
+	before := edgeText(p, false)
+	if before == "" || !isDigit(before[len(before)-1]) {
+		return false
+	}
+	after := edgeText(n, true)
+	return after != "" && isDigit(after[0])
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// edgeText returns the first text in n, or the last, however deep, going
+// down the first or the last child alone; "" where that is no text.
+func edgeText(n *dom.Node, first bool) string {
+	for n != nil && n.Type == dom.ElementNode {
+		if first {
+			n = n.FirstChild
+		} else {
+			n = n.LastChild
+		}
+	}
+	if n == nil || n.Type != dom.TextNode {
+		return ""
+	}
+	return n.Text
 }
 
 // softFlush ends a block at a block boundary. Inside a list item or a
@@ -1049,6 +1093,11 @@ func (w *walker) listItem(n *dom.Node) {
 	}
 	saved, savedCell := w.li, w.cell
 	if w.cell > 0 {
+		// A cell is one text: the number of an ordered list's item is
+		// written in it, where a block has it as its Marker.
+		if li.ordered && li.marker != "" {
+			w.buf.add(li.marker+" ", dom.Normal, n.Display, false)
+		}
 		w.children(n)
 		w.buf.softBreak()
 		return
