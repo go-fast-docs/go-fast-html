@@ -1,0 +1,5 @@
+- **HTML is read faster, small fragments most.** 3,000 web pages take 14% less time with one worker, 200 EPUB books 8%, and the 12,044 pieces of HTML inside 851 feeds 29%, with half the memory allocated for those pieces. The output is the same.
+  - An element's name is looked up once for its tag, not once for each rule that asks about it.
+  - The room a page is read in is used again for the next one, within bounds, and only what was used of it is cleared.
+  - A `style` attribute is read without splitting it into parts first.
+  - New `TestRoomOfTheLastPage`: every page is read the same after any other. New `TestClasses`, `TestParseAgainstSlow` and `TestParseAllocates`.

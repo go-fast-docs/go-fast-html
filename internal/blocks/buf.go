@@ -1,6 +1,8 @@
 package blocks
 
 import (
+	"sync"
+
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -36,7 +38,32 @@ type buf struct {
 	taken clean.Counts
 }
 
-func newBuf() *buf { return &buf{start: -1, first: -1} }
+func newBuf() *buf {
+	b := bufPool.Get().(*buf)
+	b.start, b.first = -1, -1
+	return b
+}
+
+// bufPool holds buffers, with their room for text, for reuse from one
+// document to the next.
+var bufPool = sync.Pool{New: func() any { return &buf{} }}
+
+// maxBufKept is the most room for text, in bytes, that a buffer given back
+// to bufPool has.
+const maxBufKept = 64 << 10
+
+// release gives the buffer back for the next document, as new: it must not
+// be used after.
+func (b *buf) release() {
+	if cap(b.t.Text()) > maxBufKept {
+		return
+	}
+	b.t.Reset()
+	b.t.Flags, b.t.Removed, b.t.Mapped, b.t.Replaced = 0, 0, 0, 0
+	b.t.KeepIndent, b.t.KeepTrailing, b.t.KeepStated = false, false, false
+	*b = buf{t: b.t}
+	bufPool.Put(b)
+}
 
 // reset readies the buffer for the next block, after finish. Inline
 // elements still open stay open in the builder.

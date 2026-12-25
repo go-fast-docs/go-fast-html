@@ -74,6 +74,7 @@ type Node struct {
 	// element it covers the element and everything in it.
 	Display gofastcore.Display
 	depth   int32
+	class   class // of Name
 
 	Name  string // lowercased element name
 	Attrs []lexer.Attr

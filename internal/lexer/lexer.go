@@ -118,6 +118,13 @@ func New(src []byte) *Lexer {
 	return &Lexer{src: src, str: unsafe.String(unsafe.SliceData(src), len(src))}
 }
 
+// Reset readies a lexer for another document, as New makes one, keeping
+// the room it has for a tag's attributes and for text it decodes. The
+// blocks of the document before must have been given back (Release).
+func (l *Lexer) Reset(src []byte) {
+	*l = Lexer{src: src, str: unsafe.String(unsafe.SliceData(src), len(src)), attrs: l.attrs, sb: l.sb, taken: l.taken}
+}
+
 // SetRaw switches the lexer to a text state that ends at the end tag of
 // tag (lowercase); Data switches back.
 func (l *Lexer) SetRaw(r Raw, tag string) { l.raw, l.rawTag = r, tag }
@@ -127,11 +134,18 @@ func (l *Lexer) Pos() int { return l.pos }
 
 // Next returns the next token; a token of kind EOF at the end.
 func (l *Lexer) Next() Token {
-	t := l.next()
-	if l.Given != nil && (t.Kind == Text || t.Kind == Comment) {
-		l.fill(&t)
-	}
+	var t Token
+	l.Read(&t)
 	return t
+}
+
+// Read is Next, into t.
+func (l *Lexer) Read(t *Token) {
+	*t = Token{}
+	l.next(t)
+	if l.Given != nil && (t.Kind == Text || t.Kind == Comment) {
+		l.fill(t)
+	}
 }
 
 // marksIn returns the index in Given.Marks of the first mark in
@@ -191,31 +205,35 @@ func escapeValue(v string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(v)
 }
 
-func (l *Lexer) next() Token {
+// next reads the next token into t, which is empty.
+func (l *Lexer) next(t *Token) {
 	if l.pos >= len(l.src) {
-		return Token{Kind: EOF, Start: len(l.src), End: len(l.src)}
+		t.Start, t.End = len(l.src), len(l.src) // of kind EOF
+		return
 	}
 	switch l.raw {
 	case RCDATA, RAWTEXT:
-		return l.rawText(l.raw == RCDATA)
+		*t = l.rawText(l.raw == RCDATA)
+		return
 	case ScriptData:
-		return l.scriptData()
+		*t = l.scriptData()
+		return
 	case Plaintext:
 		start := l.pos
 		l.pos = len(l.src)
-		return Token{Kind: Text, Data: l.str[start:], Start: start, End: l.pos}
+		*t = Token{Kind: Text, Data: l.str[start:], Start: start, End: l.pos}
+		return
 	}
-	if l.src[l.pos] == '<' {
-		if t, ok := l.markup(); ok {
-			return t
-		}
+	if l.src[l.pos] == '<' && l.markup(t) {
+		return
 	}
-	return l.text()
+	l.text(t)
 }
 
 // text reads character data up to the next '<' that may open markup.
-func (l *Lexer) text() Token {
+func (l *Lexer) text(t *Token) {
 	start := l.pos
+	t.Kind, t.Start = Text, start
 	// Text with no character reference before the markup that ends it is
 	// a slice of the input.
 	for {
@@ -231,11 +249,13 @@ func (l *Lexer) text() Token {
 		}
 		if lt < 0 {
 			l.pos = len(l.src)
-			return Token{Kind: Text, Data: l.str[start:], Start: start, End: l.pos}
+			t.Data, t.End = l.str[start:], l.pos
+			return
 		}
 		l.pos += lt
 		if l.pos > start && l.opensMarkup() {
-			return Token{Kind: Text, Data: l.str[start:l.pos], Start: start, End: l.pos}
+			t.Data, t.End = l.str[start:l.pos], l.pos
+			return
 		}
 		l.pos++ // a '<' that is text
 	}
@@ -253,7 +273,7 @@ func (l *Lexer) text() Token {
 		l.sb = append(l.sb, c)
 		l.pos++
 	}
-	return Token{Kind: Text, Data: string(l.sb), Start: start, End: l.pos}
+	t.Data, t.End = string(l.sb), l.pos
 }
 
 // opensMarkup reports whether the '<' at pos begins something other than
@@ -266,36 +286,41 @@ func (l *Lexer) opensMarkup() bool {
 	return isLetter(c) || c == '/' || c == '!' || c == '?'
 }
 
-// markup reads a tag, comment or declaration at a '<'. It reports false
-// when the '<' is text.
-func (l *Lexer) markup() (Token, bool) {
+// markup reads a tag, comment or declaration at a '<'. It reports false,
+// with t left empty, when the '<' is text.
+func (l *Lexer) markup(t *Token) bool {
 	s := l.src
 	p := l.pos
 	if p+1 >= len(s) {
-		return Token{}, false
+		return false
 	}
 	switch c := s[p+1]; {
 	case isLetter(c):
-		return l.tag(StartTag, p+1), true
+		l.tag(t, StartTag, p+1)
+		return true
 	case c == '/':
 		if p+2 >= len(s) {
-			return Token{}, false // "</" at the end is text
+			return false // "</" at the end is text
 		}
 		switch d := s[p+2]; {
 		case isLetter(d):
-			return l.tag(EndTag, p+2), true
+			l.tag(t, EndTag, p+2)
+			return true
 		case d == '>':
 			// "</>" is dropped: an empty text token stands for it.
 			l.pos = p + 3
-			return Token{Kind: Text, Start: p, End: l.pos}, true
+			t.Kind, t.Start, t.End = Text, p, l.pos
+			return true
 		default:
-			return l.bogusComment(p, p+2), true
+			*t = l.bogusComment(p, p+2)
+			return true
 		}
 	case c == '!':
 		rest := s[p+2:]
 		switch {
 		case bytes.HasPrefix(rest, []byte("--")):
-			return l.comment(p, p+4), true
+			*t = l.comment(p, p+4)
+			return true
 		case len(rest) >= 7 && bytes.EqualFold(rest[:7], []byte("doctype")):
 			end := bytes.IndexByte(s[p:], '>')
 			if end < 0 {
@@ -303,11 +328,12 @@ func (l *Lexer) markup() (Token, bool) {
 			} else {
 				l.pos = p + end + 1
 			}
-			return Token{Kind: Doctype, Start: p, End: l.pos}, true
+			t.Kind, t.Start, t.End = Doctype, p, l.pos
+			return true
 		case l.CDATA && bytes.HasPrefix(rest, []byte("[CDATA[")):
 			body := p + 9
 			end := bytes.Index(s[body:], []byte("]]>"))
-			t := Token{Kind: Text, Start: p}
+			t.Kind, t.Start = Text, p
 			if end < 0 {
 				t.Data = l.str[body:]
 				l.pos = len(s)
@@ -316,13 +342,15 @@ func (l *Lexer) markup() (Token, bool) {
 				l.pos = body + end + 3
 			}
 			t.End = l.pos
-			return t, true
+			return true
 		}
-		return l.bogusComment(p, p+2), true
+		*t = l.bogusComment(p, p+2)
+		return true
 	case c == '?':
-		return l.bogusComment(p, p+1), true
+		*t = l.bogusComment(p, p+1)
+		return true
 	}
-	return Token{}, false
+	return false
 }
 
 // comment reads a comment whose text begins at body, after "<!--".
@@ -386,9 +414,9 @@ func (l *Lexer) bogusComment(start, body int) Token {
 
 // tag reads a start or end tag whose name begins at p. A tag cut off by
 // the end of the input is dropped, as the standard prescribes.
-func (l *Lexer) tag(kind Kind, p int) Token {
+func (l *Lexer) tag(t *Token, kind Kind, p int) {
 	s := l.src
-	t := Token{Kind: kind, Start: l.pos}
+	t.Kind, t.Start = kind, l.pos
 	i := p
 	for i < len(s) && !isSpace(s[i]) && s[i] != '/' && s[i] != '>' {
 		i++
@@ -403,7 +431,8 @@ func (l *Lexer) tag(kind Kind, p int) Token {
 		}
 		if i >= len(s) {
 			l.pos = len(s)
-			return Token{Kind: EOF, Start: len(s), End: len(s)}
+			*t = Token{Kind: EOF, Start: len(s), End: len(s)}
+			return
 		}
 		if s[i] == '/' { // "/>"
 			t.SelfClosing = true
@@ -417,7 +446,7 @@ func (l *Lexer) tag(kind Kind, p int) Token {
 			} else {
 				t.Attrs = l.keepAttrs()
 			}
-			return t
+			return
 		}
 		// Attribute name: an '=' at its start is part of it.
 		ns := i
@@ -801,17 +830,34 @@ var attrPool = sync.Pool{New: func() any { b := make([]Attr, attrBlock); return 
 // attrPool.
 func (l *Lexer) Taken() int { return len(l.taken) * attrBlock * int(unsafe.Sizeof(Attr{})) }
 
+// maxKept is the most room, in bytes, that a lexer keeps for text it
+// decodes from one document to the next.
+const maxKept = 64 << 10
+
 // Release gives the blocks of attributes back for the next document, when
 // pool is true; else they are left to the garbage collector. Either way
 // the attributes of every token the lexer returned are no longer valid.
-// The blocks given back are cleared, so that they keep nothing of this
-// document.
+// What was used of the blocks given back is cleared, and the lexer keeps
+// nothing of this document but room, for Reset.
 func (l *Lexer) Release(pool bool) {
 	if pool {
-		for _, p := range l.taken {
-			clear(*p)
+		for i, p := range l.taken {
+			used := *p
+			if i == len(l.taken)-1 {
+				used = used[:len(used)-len(l.block)] // the rest was not written to
+			}
+			clear(used)
 			attrPool.Put(p)
 		}
 	}
-	l.taken, l.block = nil, nil
+	clear(l.taken)
+	clear(l.attrs[:cap(l.attrs)])
+	kept := Lexer{attrs: l.attrs[:0], sb: l.sb[:0], taken: l.taken[:0]}
+	if cap(kept.sb) > maxKept {
+		kept.sb = nil
+	}
+	if cap(kept.attrs) > attrBlock {
+		kept.attrs = nil
+	}
+	*l = kept
 }

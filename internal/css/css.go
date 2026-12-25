@@ -49,50 +49,92 @@ func Parse(s string) Style {
 	}
 	s = stripComments(s)
 	var st Style
-	important := map[string]bool{}
-	for _, decl := range splitDecls(s) {
+	var important property // those declared !important
+	for more := true; more; {
+		var decl string
+		decl, s, more = nextDecl(s)
 		prop, val, ok := strings.Cut(decl, ":")
 		if !ok {
 			continue
 		}
-		prop = strings.ToLower(clean.TrimSpace(prop))
+		p := propertyOf(clean.TrimSpace(prop))
+		if p == 0 {
+			continue
+		}
 		val = clean.TrimSpace(val)
 		imp := false
 		if i := strings.LastIndexByte(val, '!'); i >= 0 && strings.EqualFold(clean.TrimSpace(val[i+1:]), "important") {
 			val, imp = clean.TrimSpace(val[:i]), true
 		}
 		lv := strings.ToLower(val)
-		if prop == "image-orientation" && !slices.Contains(orientations, lv) {
+		if p == imageOrientation && !slices.Contains(orientations, lv) {
 			continue // as browsers do, an earlier one stands
 		}
-		if important[prop] && !imp {
+		if important&p != 0 && !imp {
 			continue
 		}
 		if imp {
-			important[prop] = true
+			important |= p
 		}
-		switch prop {
-		case "display":
+		switch p {
+		case display:
 			st.Display = lv
-		case "visibility":
+		case visibility:
 			st.Visibility = lv
-		case "opacity":
+		case opacity:
 			if v, ok := number(lv); ok {
 				st.Opacity, st.OpacitySet = math.Max(0, math.Min(1, v)), true
 			}
-		case "color":
+		case color:
 			if a, ok := Alpha(lv); ok {
 				st.ColorAlpha, st.ColorSet = a, true
 			} else if lv == "inherit" || lv == "unset" || lv == "currentcolor" {
 				st.ColorSet = false
 			}
-		case "white-space":
+		case whiteSpace:
 			st.WhiteSpace = lv
-		case "image-orientation":
+		case imageOrientation:
 			st.ImageOrientation = lv
 		}
 	}
 	return st
+}
+
+// property is one of the properties read, a bit each.
+type property uint8
+
+const (
+	display property = 1 << iota
+	visibility
+	opacity
+	color
+	whiteSpace
+	imageOrientation
+)
+
+// propertyOf returns the property named name, in any case; 0 for one that
+// is not read.
+func propertyOf(name string) property {
+	switch len(name) {
+	case len("color"), len("display"), len("visibility"), len("white-space"), len("image-orientation"):
+	default:
+		return 0 // as most are
+	}
+	switch strings.ToLower(name) {
+	case "display":
+		return display
+	case "visibility":
+		return visibility
+	case "opacity":
+		return opacity
+	case "color":
+		return color
+	case "white-space":
+		return whiteSpace
+	case "image-orientation":
+		return imageOrientation
+	}
+	return 0
 }
 
 func stripComments(s string) string {
@@ -116,10 +158,11 @@ func stripComments(s string) string {
 	}
 }
 
-// splitDecls splits at semicolons outside parentheses and quotes.
-func splitDecls(s string) []string {
-	var out []string
-	depth, start := 0, 0
+// nextDecl returns the first declaration of s, up to a semicolon outside
+// parentheses and quotes, what follows it, and whether there was such a
+// semicolon.
+func nextDecl(s string) (decl, rest string, more bool) {
+	depth := 0
 	var quote byte
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -139,11 +182,10 @@ func splitDecls(s string) []string {
 				depth--
 			}
 		case c == ';' && depth == 0:
-			out = append(out, s[start:i])
-			start = i + 1
+			return s[:i], s[i+1:], true
 		}
 	}
-	return append(out, s[start:])
+	return s, "", false
 }
 
 // number reads a number or a percentage, as a fraction.
