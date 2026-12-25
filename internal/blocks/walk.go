@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
@@ -308,8 +309,16 @@ func Walk(ctx context.Context, root *dom.Node, cfg Config) (*Result, error) {
 	w := &walker{ctx: ctx, cfg: cfg, res: &Result{}}
 	// About one block for each KiB of the page (the median page of a web
 	// crawl has one for each 500 bytes): fewer copies as the list grows.
+	// Those of a small page are gathered in room that is used again, and
+	// the result has room for what there is.
+	var room *[]gofastcore.Block
 	if root.LastChild != nil {
-		w.res.Blocks = make([]gofastcore.Block, 0, min(max(root.LastChild.End/1024, 8), 8192))
+		if n := root.LastChild.End / 1024; n > blockRoom {
+			w.res.Blocks = make([]gofastcore.Block, 0, min(n, 8192))
+		} else {
+			room = blockPool.Get().(*[]gofastcore.Block)
+			w.res.Blocks = *room
+		}
 	}
 	w.buf = newBuf()
 	if len(cfg.Values) > 0 {
@@ -320,9 +329,27 @@ func Walk(ctx context.Context, root *dom.Node, cfg Config) (*Result, error) {
 		return nil, err
 	}
 	w.flush()
+	if got := w.res.Blocks; room != nil && len(got) <= blockRoom {
+		w.res.Blocks = make([]gofastcore.Block, len(got))
+		copy(w.res.Blocks, got)
+		clear(got)
+		blockPool.Put(room)
+	}
 	w.placeNotes()
+	w.buf.release()
+	if w.cellBuf != nil {
+		w.cellBuf.release()
+	}
 	return w.res, nil
 }
+
+// blockRoom is how many blocks the room in blockPool is for. A page with
+// more has moved them to room of its own, and keeps that; the room it
+// began in is left to the garbage collector.
+const blockRoom = 64
+
+// blockPool holds the room blocks are gathered in, empty and cleared.
+var blockPool = sync.Pool{New: func() any { b := make([]gofastcore.Block, 0, blockRoom); return &b }}
 
 // setValues gives the attributes in the tree at root whose values start
 // where one of values is (sorted by At) that value. The tree shares no
@@ -610,11 +637,11 @@ func (w *walker) element(n *dom.Node) {
 		w.block(n)
 		return
 	}
-	if blockElements[name] {
+	if blockElement(name) {
 		w.block(n)
 		return
 	}
-	w.inline(n, inlineStyle[name])
+	w.inline(n, inlineStyle(name))
 }
 
 // block walks a block element: what it holds is a block of its own.

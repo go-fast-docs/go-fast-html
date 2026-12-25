@@ -686,31 +686,39 @@ func roman(n int64) string {
 	return sb.String()
 }
 
-func set(names ...string) map[string]bool {
-	m := make(map[string]bool, len(names))
-	for _, n := range names {
-		m[n] = true
+// blockElement reports whether name is an element a browser lays out as a
+// block, besides those with handling of their own.
+func blockElement(name string) bool {
+	switch name {
+	case "address", "article", "aside", "body", "center", "dd", "details",
+		"dialog", "div", "dl", "dt", "fieldset", "figure", "footer", "frameset", "header",
+		"hgroup", "html", "main", "nav", "noframes", "noscript", "p", "search", "section",
+		"summary", "template", "tr", "td", "th", "tbody", "thead", "tfoot", "option", "optgroup",
+		"noembed", "output":
+		return true
 	}
-	return m
+	return false
 }
 
-// blockElements are the elements a browser lays out as blocks, besides
-// those with handling of their own.
-var blockElements = set("address", "article", "aside", "body", "center", "dd", "details",
-	"dialog", "div", "dl", "dt", "fieldset", "figure", "footer", "frameset", "header",
-	"hgroup", "html", "main", "nav", "noframes", "noscript", "p", "search", "section",
-	"summary", "template", "tr", "td", "th", "tbody", "thead", "tfoot", "option", "optgroup",
-	"noembed", "output")
-
-var inlineStyle = map[string]gofastcore.Style{
-	"b": gofastcore.StyleBold, "strong": gofastcore.StyleBold,
-	"i": gofastcore.StyleItalic, "em": gofastcore.StyleItalic, "cite": gofastcore.StyleItalic,
-	"dfn": gofastcore.StyleItalic, "var": gofastcore.StyleItalic,
-	"u": gofastcore.StyleUnderline, "ins": gofastcore.StyleUnderline,
-	"s": gofastcore.StyleStrike, "strike": gofastcore.StyleStrike, "del": gofastcore.StyleStrike,
-	"code": gofastcore.StyleCode, "kbd": gofastcore.StyleCode, "samp": gofastcore.StyleCode,
-	"tt":  gofastcore.StyleCode,
-	"sub": gofastcore.StyleSub, "sup": gofastcore.StyleSuper,
+// inlineStyle is the style element name gives its text.
+func inlineStyle(name string) gofastcore.Style {
+	switch name {
+	case "b", "strong":
+		return gofastcore.StyleBold
+	case "i", "em", "cite", "dfn", "var":
+		return gofastcore.StyleItalic
+	case "u", "ins":
+		return gofastcore.StyleUnderline
+	case "s", "strike", "del":
+		return gofastcore.StyleStrike
+	case "code", "kbd", "samp", "tt":
+		return gofastcore.StyleCode
+	case "sub":
+		return gofastcore.StyleSub
+	case "sup":
+		return gofastcore.StyleSuper
+	}
+	return 0
 }
 
 // hasControl reports whether s holds a control character (Unicode Cc:

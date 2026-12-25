@@ -717,8 +717,8 @@ func (t *tally) finish(doc *gofastcore.Document) {
 				fmt.Sprintf("%d chapters declare an encoding that is not decoded (%s)", pages, strings.Join(list, "; ")))
 		}
 	}
-	if msg := gofastcore.ActiveContentMessage(t.active.Items()); msg != "" {
-		doc.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputActiveContent, msg)
+	if t.active != (blocks.Acts{}) {
+		doc.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputActiveContent, gofastcore.ActiveContentMessage(t.active.Items()))
 	}
 	if n := t.external.Total(); n > 0 {
 		doc.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputExternalReference,
@@ -1112,11 +1112,11 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 	warn.Cleaned(part.Warn, res.Cleaned, "")
 	// Worded as go-fast-xml words MathML it reads as plain text. What the
 	// page gives in a data: address and is not read is counted too.
-	unread := append([]gofastcore.Unread{
-		{N: res.MathML, One: "MathML formula (its text kept as plain text)", Many: "MathML formulas (their text kept as plain text)"},
-	}, res.Inline.Unread()...)
-	if msg := gofastcore.UnreadContentMessage(unread); msg != "" {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputUnreadContent, msg)
+	if res.MathML > 0 || res.Inline.Total() > 0 {
+		unread := append([]gofastcore.Unread{
+			{N: res.MathML, One: "MathML formula (its text kept as plain text)", Many: "MathML formulas (their text kept as plain text)"},
+		}, res.Inline.Unread()...)
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputUnreadContent, gofastcore.UnreadContentMessage(unread))
 	}
 	if res.LanguagesLeftOut > 0 {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,

@@ -121,24 +121,28 @@ type builder struct {
 	inBody bool
 	// form is the open form outside a template (the standard's form
 	// element pointer): a form inside it is ignored.
-	form   *Node
-	styles map[*lexer.Attr]*css.Style
+	form *Node
+	// styles keeps what the style attributes longer than keptStyle declare.
+	styles map[*lexer.Attr]css.Style
 	xhtml  bool
 	room   room
+	// lastName and lastClass are classOf's.
+	lastName  string
+	lastClass class
+	rootNode  Node // what root points to
 }
 
 // Parse builds the tree of src, which must be UTF-8. It returns ctx's
 // error if ctx is cancelled.
 func Parse(ctx context.Context, src []byte, opt Options) (*Doc, error) {
-	b := &builder{
-		lx:       lexer.New(src),
-		root:     &Node{Type: DocumentNode, open: true},
-		maxDepth: int32(opt.MaxDepth),
-		maxStack: opt.MaxStack,
-		clones:   len(src)/4 + 4096,
-		xhtml:    opt.XHTML,
-		room:     newRoom(opt, len(src)),
-	}
+	b := builderPool.Get().(*builder)
+	b.rootNode = Node{Type: DocumentNode, open: true}
+	b.root = &b.rootNode
+	b.maxDepth, b.maxStack = int32(opt.MaxDepth), opt.MaxStack
+	b.clones = len(src)/4 + 4096
+	b.xhtml = opt.XHTML
+	b.room = newRoom(opt, len(src))
+	b.lx.Reset(src)
 	b.lx.Given = opt.Given
 	if b.maxDepth <= 0 {
 		b.maxDepth = DefaultMaxDepth
@@ -148,13 +152,14 @@ func Parse(ctx context.Context, src []byte, opt Options) (*Doc, error) {
 	}
 	b.root.End = len(src)
 	b.stack = append(b.stack, entry{node: b.root, box: b.root, st: rootState()})
+	var t lexer.Token
 	for n := 0; ; n++ {
 		if n&1023 == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		t := b.lx.Next()
+		b.lx.Read(&t)
 		if t.Kind == lexer.EOF {
 			break
 		}
@@ -187,7 +192,8 @@ func (b *builder) token(t *lexer.Token) {
 			return
 		}
 		top := b.top()
-		n := b.node(Node{Type: CommentNode, Text: t.Data, Start: t.Start, End: t.End, Display: top.st.display()})
+		n := b.node()
+		n.Type, n.Text, n.Start, n.End, n.Display = CommentNode, t.Data, t.Start, t.End, top.st.display()
 		b.attach(top.box, n, nil)
 	case lexer.StartTag:
 		if b.inForeign() {
@@ -244,7 +250,7 @@ func (b *builder) text(t *lexer.Token) {
 		b.closeHead()
 		top = b.top()
 	}
-	if !space && !(top.node.NS == HTML && headContent[top.node.Name]) {
+	if !space && !(top.node.NS == HTML && top.node.class&isHeadContent != 0) {
 		b.inBody = true
 	}
 	if !space && b.currentIs("colgroup") {
@@ -293,7 +299,8 @@ func (b *builder) text(t *lexer.Token) {
 		prev.End = t.End
 		return
 	}
-	n := b.node(Node{Type: TextNode, Text: data, Start: t.Start, End: t.End, Display: d, WS: st.ws})
+	n := b.node()
+	n.Type, n.Text, n.Start, n.End, n.Display, n.WS = TextNode, data, t.Start, t.End, d, st.ws
 	b.attach(parent, n, ref)
 }
 
@@ -327,8 +334,14 @@ func (b *builder) insert(t *lexer.Token, ns NS, void bool) *Node {
 }
 
 func (b *builder) insertAt(t *lexer.Token, ns NS, void bool, parent, ref *Node, pst *state, attach bool) *Node {
-	st := pst.child(t.Name, ns, t.Attrs, b.style(t.Attrs))
-	n := b.node(Node{Type: ElementNode, Name: t.Name, NS: ns, Attrs: t.Attrs, Start: t.Start, End: t.End, Display: st.display(), WS: st.ws, Untouched: st.flags&untouched != 0})
+	var style *css.Style
+	if declared, ok := b.style(t.Attrs); ok {
+		style = &declared
+	}
+	st := pst.child(t.Name, ns, t.Attrs, style)
+	n := b.node()
+	n.Type, n.NS, n.Name, n.class, n.Attrs = ElementNode, ns, t.Name, b.classOf(t.Name), t.Attrs
+	n.Start, n.End, n.Display, n.WS, n.Untouched = t.Start, t.End, st.display(), st.ws, st.flags&untouched != 0
 	box := parent
 	if attach {
 		b.attach(parent, n, ref)
@@ -358,29 +371,37 @@ func (b *builder) insertAt(t *lexer.Token, ns NS, void bool, parent, ref *Node, 
 	return n
 }
 
-// style parses the style attribute among attrs. A formatting element
-// reopened many times shares its attributes with the original, so the
-// parse is kept for it.
-func (b *builder) style(attrs []lexer.Attr) *css.Style {
+// keptStyle is the length up to which a style attribute is read again for
+// each formatting element reopened with it, which costs less than keeping
+// what it declares.
+const keptStyle = 256
+
+// style parses the style attribute among attrs, and reports whether there
+// is one. A formatting element reopened many times shares its attributes
+// with the original, so what a long one declares is kept for it.
+func (b *builder) style(attrs []lexer.Attr) (css.Style, bool) {
 	for i := range attrs {
 		if attrs[i].Name != "style" {
 			continue
 		}
+		if len(attrs[i].Value) <= keptStyle {
+			return css.Parse(attrs[i].Value), true
+		}
 		key := &attrs[i]
 		if st, ok := b.styles[key]; ok {
-			return st
+			return st, true
 		}
 		if len(attrs[i].Value) > css.MaxLen {
 			b.caps.Styles++
 		}
 		st := css.Parse(attrs[i].Value)
 		if b.styles == nil {
-			b.styles = map[*lexer.Attr]*css.Style{}
+			b.styles = map[*lexer.Attr]css.Style{}
 		}
-		b.styles[key] = &st
-		return &st
+		b.styles[key] = st
+		return st, true
 	}
-	return nil
+	return css.Style{}, false
 }
 
 // closeSelectInTable closes a select open in a table, which a table
@@ -417,7 +438,7 @@ func (b *builder) popTo(i int) {
 		if b.room.on && e.node.NS == HTML {
 			b.closed(e.node)
 		}
-		if e.node.NS == HTML && pushesMarker[e.node.Name] {
+		if e.node.NS == HTML && e.node.class&isPushesMarker != 0 {
 			b.clearToMarker()
 		}
 	}
@@ -516,7 +537,7 @@ func (b *builder) currentIs(names ...string) bool {
 // startTag handles a start tag. In XHTML a self-closing tag is an empty
 // element, as XML has it, where HTML would leave the element open.
 func (b *builder) startTag(t *lexer.Token) {
-	if !b.xhtml || !t.SelfClosing || void[t.Name] {
+	if !b.xhtml || !t.SelfClosing || b.classOf(t.Name)&isVoid != 0 {
 		b.startTagHTML(t)
 		return
 	}
@@ -539,10 +560,11 @@ func (b *builder) startTagHTML(t *lexer.Token) {
 		name = "img"
 		t.Name = name
 	}
-	if b.currentIs("head") && !headContent[name] {
+	c := b.classOf(name)
+	if c&isHeadContent == 0 && b.currentIs("head") {
 		b.closeHead()
 	}
-	if !headContent[name] && name != "html" {
+	if c&isHeadContent == 0 && name != "html" {
 		b.inBody = true
 	} else if name != "html" && !b.inBody {
 		b.headBegun = true
@@ -596,9 +618,9 @@ func (b *builder) startTagHTML(t *lexer.Token) {
 		if !inTemplate {
 			b.form = n
 		}
-	case closesP[name]:
+	case c&isClosesP != 0:
 		b.closeP()
-		if headings[name] && b.currentIs("h1", "h2", "h3", "h4", "h5", "h6") {
+		if c&isHeading != 0 && b.currentIs("h1", "h2", "h3", "h4", "h5", "h6") {
 			b.popTo(len(b.stack) - 1)
 		}
 		switch name {
@@ -659,7 +681,7 @@ func (b *builder) startTagHTML(t *lexer.Token) {
 		}
 		b.reconstruct()
 		b.pushAfe(b.insert(t, HTML, false))
-	case formatting[name]:
+	case c&isFormatting != 0:
 		if name == "nobr" {
 			b.reconstruct()
 			if b.find("nobr", defaultScope) >= 0 {
@@ -730,10 +752,10 @@ func (b *builder) startTagHTML(t *lexer.Token) {
 			ns = MathML
 		}
 		b.insert(t, ns, t.SelfClosing)
-	case tableParts[name]:
+	case c&isTablePart != 0:
 		b.closeSelectInTable()
 		b.tablePart(t)
-	case void[name]:
+	case c&isVoid != 0:
 		// The elements of the head reopen no formatting element.
 		if name != "meta" && name != "link" && name != "base" && name != "basefont" && name != "bgsound" {
 			b.reconstruct()
@@ -807,6 +829,12 @@ func (b *builder) endTag(t *lexer.Token) {
 		// reads them: white space after them is kept.
 		b.headBegun = true
 	}
+	var c class
+	if top := b.top().node; top.NS == HTML && top.Name == name {
+		c = top.class
+	} else {
+		c = b.classOf(name)
+	}
 	switch {
 	case name == "body" || name == "html":
 	case name == "head":
@@ -836,10 +864,10 @@ func (b *builder) endTag(t *lexer.Token) {
 		if i := b.find(name, defaultScope); i >= 0 {
 			b.popEnd(i, t)
 		}
-	case headings[name]:
+	case c&isHeading != 0:
 		for i := len(b.stack) - 1; i > 0 && i >= len(b.stack)-walkLimit; i-- {
 			n := b.stack[i].node
-			if n.NS == HTML && headings[n.Name] {
+			if n.NS == HTML && n.class&isHeading != 0 {
 				b.popEnd(i, t)
 				return
 			}
@@ -847,10 +875,10 @@ func (b *builder) endTag(t *lexer.Token) {
 				return
 			}
 		}
-	case formatting[name] || name == "a":
+	case c&isFormatting != 0 || name == "a":
 		b.lastEnd = t.End
 		b.adoption(name, t.End)
-	case name == "table" || tableParts[name]:
+	case name == "table" || c&isTablePart != 0:
 		if i := b.find(name, tableScope); i >= 0 {
 			b.popEnd(i, t)
 		}
@@ -879,7 +907,7 @@ func (b *builder) endTag(t *lexer.Token) {
 				b.removeFromStack(n)
 			}
 		}
-	case blockEnd[name]:
+	case c&isBlockEnd != 0:
 		// The standard closes what is open inside the element (implied
 		// end tags), not only formatting: </div> closes an open <p>.
 		if i := b.find(name, defaultScope); i >= 0 {
@@ -1061,7 +1089,7 @@ func (b *builder) inForeign() bool {
 }
 
 func (b *builder) foreignStart(t *lexer.Token) {
-	breakout := breakoutTags[t.Name]
+	breakout := b.classOf(t.Name)&isBreakout != 0
 	if t.Name == "font" {
 		for _, a := range t.Attrs {
 			if a.Name == "color" || a.Name == "face" || a.Name == "size" {
@@ -1108,16 +1136,7 @@ func (b *builder) foreignEnd(t *lexer.Token) {
 	}
 }
 
-func isTableContext(n *Node) bool {
-	if n.NS != HTML {
-		return false
-	}
-	switch n.Name {
-	case "table", "tbody", "thead", "tfoot", "tr":
-		return true
-	}
-	return false
-}
+func isTableContext(n *Node) bool { return n.NS == HTML && n.class&isTableOnly != 0 }
 
 // tableContent reports whether a start tag belongs inside a table rather
 // than being fostered out of it.
@@ -1137,7 +1156,7 @@ func isSpecial(n *Node) bool {
 	if n.NS != HTML {
 		return isBoundary(n, foreignBoundary)
 	}
-	return special[n.Name]
+	return n.class&isSpecialName != 0
 }
 
 func allSpace(s string) bool {
@@ -1204,6 +1223,9 @@ var (
 		"hgroup", "listing", "main", "menu", "nav", "ol", "pre", "search", "section", "summary",
 		"ul", "applet", "marquee", "object")
 
+	// tableOnly: see isTableOnly.
+	tableOnly = set("table", "tbody", "thead", "tfoot", "tr")
+
 	tableParts = set("caption", "colgroup", "col", "tbody", "thead", "tfoot", "tr", "td", "th")
 
 	void = set("area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "img",
@@ -1233,20 +1255,19 @@ var (
 // stay under 32 KiB, above which the runtime allocates more slowly.
 const nodeBlock = 240
 
-// node returns a new node with the value v, from the current block.
-func (b *builder) node(v Node) *Node {
+// node returns a new node, empty, from the current block.
+func (b *builder) node() *Node {
 	if len(b.nodes) == 0 {
 		p := nodePool.Get().(*[]Node)
 		b.taken = append(b.taken, p)
 		b.nodes = *p
 	}
 	n := &b.nodes[0]
-	*n = v
 	b.nodes = b.nodes[1:]
 	return n
 }
 
-// nodePool holds blocks of nodes for reuse from one document to the next.
+// nodePool holds blocks of nodes, cleared, for reuse from one document to the next.
 var nodePool = sync.Pool{New: func() any { b := make([]Node, nodeBlock); return &b }}
 
 // maxPooled is the most memory a tree, its nodes and their attributes,
@@ -1262,11 +1283,19 @@ const maxPooled = 8 << 20
 // blockBytes is the size of a block of nodes.
 const blockBytes = nodeBlock * int(unsafe.Sizeof(Node{}))
 
+// builderPool holds builders, with the room of their stacks, for reuse
+// from one document to the next.
+var builderPool = sync.Pool{New: func() any { return &builder{lx: lexer.New(nil)} }}
+
+// maxStackKept is the most elements the stacks of a builder given back to
+// builderPool have room for.
+const maxStackKept = 256
+
 // Release gives the memory of the tree back for the next document to be
 // parsed: d, its nodes and their attributes must not be used after it.
 // Nothing made from the tree that is kept (a walk's result) may share its
-// memory. The blocks are cleared, so that they keep nothing of this
-// document alive; those of a tree larger than maxPooled are not given
+// memory. What was used is cleared, so that it keeps nothing of this
+// document alive; the blocks of a tree larger than maxPooled are not given
 // back. Release on a released Doc does nothing.
 func (d *Doc) Release() {
 	b := d.b
@@ -1276,11 +1305,22 @@ func (d *Doc) Release() {
 	d.b, d.Root = nil, nil
 	pool := len(b.taken)*blockBytes+b.lx.Taken() <= maxPooled
 	if pool {
-		for _, p := range b.taken {
-			clear(*p)
+		for i, p := range b.taken {
+			used := *p
+			if i == len(b.taken)-1 {
+				used = used[:len(used)-len(b.nodes)] // the rest was not written to
+			}
+			clear(used)
 			nodePool.Put(p)
 		}
 	}
-	b.taken, b.nodes = nil, nil
 	b.lx.Release(pool)
+	if !pool || cap(b.stack) > maxStackKept || cap(b.afe) > maxStackKept || cap(b.taken) > maxStackKept {
+		return
+	}
+	clear(b.stack[:cap(b.stack)])
+	clear(b.afe[:cap(b.afe)])
+	clear(b.taken)
+	*b = builder{lx: b.lx, stack: b.stack[:0], afe: b.afe[:0], taken: b.taken[:0]}
+	builderPool.Put(b)
 }
