@@ -2,6 +2,7 @@ package dom
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -526,12 +527,7 @@ func (b *builder) currentIs(names ...string) bool {
 	if n.NS != HTML {
 		return false
 	}
-	for _, name := range names {
-		if n.Name == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, n.Name)
 }
 
 // startTag handles a start tag. In XHTML a self-closing tag is an empty
@@ -983,8 +979,8 @@ func (b *builder) adoption(name string, end int) {
 }
 
 func (b *builder) removeAfe(n *Node) {
-	for i := len(b.afe) - 1; i >= 0; i-- {
-		if b.afe[i].node == n {
+	for i, v := range slices.Backward(b.afe) {
+		if v.node == n {
 			b.afe = append(b.afe[:i], b.afe[i+1:]...)
 			return
 		}

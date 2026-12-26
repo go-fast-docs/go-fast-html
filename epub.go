@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -882,12 +883,7 @@ items:
 }
 
 func hasProperty(props, p string) bool {
-	for _, f := range clean.Fields(props) {
-		if f == p {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(clean.Fields(props), p)
 }
 
 // bounded is a string of an EPUB made into prose (blocks.Clean) and held

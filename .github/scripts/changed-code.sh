@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Says whether a change touches anything but documents: prints "true" or
-# "false". A pull request that changes only documents and benchmark
-# records (a release: the changelog, the README, bench/comparison.md and
-# .json) sits on code that passed every check as the change before it,
-# and the tests and the fuzzing need not run a second time on the same
-# code.
+# "false". A pull request that changes only documents (a release: the
+# changelog, the README) sits on code that passed every check as the
+# change before it, and the tests and the fuzzing need not run a second
+# time on the same code.
 #
 #   changed-code.sh <base> <head>
 #
@@ -22,7 +21,7 @@ if ! files=$(git diff --name-only "$base" "$head" 2>/dev/null) || [ -z "$files" 
 fi
 while IFS= read -r f; do
 	case $f in
-	*.md | bench/comparison.json | LICENSE | LICENSE-UNICODE | NOTICE) ;;
+	*.md | LICENSE | LICENSE-UNICODE | NOTICE) ;;
 	*)
 		echo true
 		exit 0

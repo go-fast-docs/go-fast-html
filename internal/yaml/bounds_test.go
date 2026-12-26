@@ -74,7 +74,7 @@ func timeParse(src []byte, runs int) (time.Duration, error) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(256 << 20))
 	best := time.Duration(1 << 62)
 	var err error
-	for i := 0; i < runs; i++ {
+	for range runs {
 		runtime.GC()
 		stop := cpuTimer()
 		_, err = drain(src, Limits{})

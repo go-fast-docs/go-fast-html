@@ -371,17 +371,17 @@ func tableHead(line, next string) bool {
 // table makes a paragraph that has a header row followed by a GFM
 // delimiter row a table. Where the header row is not the paragraph's
 // first line, the lines before it stay a paragraph, which the table
-// follows, as GFM (cmark-gfm) reads a table that interrupts a paragraph;
-// it returns that table, else nil. lineAt must hold the place of each
+// follows, as GFM (cmark-gfm) reads a table that interrupts a paragraph.
+// lineAt must hold the place of each
 // line of the paragraph's content.
-func (p *parser) table(b *block) *block {
+func (p *parser) table(b *block) {
 	s := strings.TrimRight(b.content, "\n")
 	at, from := 0, 0 // the header row's line, and where it begins in s
 	var head string
 	for ; ; at++ {
 		line, rest, ok := strings.Cut(s[from:], "\n")
 		if !ok {
-			return nil
+			return
 		}
 		next, _, _ := strings.Cut(rest, "\n")
 		if tableHead(line, next) {
@@ -393,7 +393,7 @@ func (p *parser) table(b *block) *block {
 	if at > 0 {
 		lines := strings.Count(s, "\n") + 1
 		if len(b.lineAt) != lines {
-			return nil // where the table begins is not known
+			return // where the table begins is not known
 		}
 		// The paragraph's lines are consecutive and end at endLine.
 		first := b.endLine - (lines - 1 - at)
@@ -415,7 +415,7 @@ func (p *parser) table(b *block) *block {
 			}
 		}
 		p.table(t)
-		return t
+		return
 	}
 	// A short row is not padded when it is rendered: padding a narrow
 	// row to a wide header costs nothing in the source and much in
@@ -423,7 +423,6 @@ func (p *parser) table(b *block) *block {
 	// RenderSpec pads.
 	b.kind, b.content = kTable, s
 	b.cols, b.rows = len(cells(head)), strings.Count(s, "\n")
-	return nil
 }
 
 // cells splits a table row at the pipes that are not escaped.

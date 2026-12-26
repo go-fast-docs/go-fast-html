@@ -86,9 +86,12 @@ func TestUnquote(t *testing.T) {
 	}
 }
 
-// TestLinear reads inputs built to cost much for their size: 4 times the
-// input should cost about 4 times the time.
+// TestLinear reads inputs built to cost much for their size. Work that
+// goes with the square of the input would be a million million steps for
+// these 4 MiB, many minutes; they take a fraction of a second. The limit
+// is far from both: how busy the machine is does not decide the test.
 func TestLinear(t *testing.T) {
+	const size = 4 << 20
 	for name, unit := range map[string]string{
 		"deep":     "[",
 		"comments": "/**/",
@@ -96,25 +99,19 @@ func TestLinear(t *testing.T) {
 		"numbers":  "1e5,",
 		"keys":     `{"a":1},`,
 	} {
-		run := func(n int) time.Duration {
-			src := []byte("[" + strings.Repeat(unit, n/len(unit)))
-			best := time.Duration(1 << 62)
-			for range 3 {
-				start := time.Now()
-				s := New(src)
-				s.MaxDepth = 1 << 30
-				for {
-					if _, ok, err := s.Next(); !ok || err != nil {
-						break
-					}
-				}
-				best = min(best, time.Since(start))
+		src := []byte("[" + strings.Repeat(unit, size/len(unit)))
+		start := time.Now()
+		s := New(src)
+		s.MaxDepth = 1 << 30
+		for {
+			if _, ok, err := s.Next(); !ok || err != nil {
+				break
 			}
-			return best
 		}
-		small, large := run(1<<18), run(1<<20)
-		if large > 10*small+10*time.Millisecond {
-			t.Errorf("%s: 256 KiB %v, 1 MiB %v", name, small, large)
+		if d := time.Since(start); d > 30*time.Second {
+			t.Errorf("%s: 4 MiB took %v", name, d)
+		} else {
+			t.Logf("%s: %v", name, d)
 		}
 	}
 }

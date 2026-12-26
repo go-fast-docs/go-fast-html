@@ -202,8 +202,7 @@ func yamlFrontMatter(content []byte) (values []fmValue, cut bool, why string) {
 			break
 		}
 		if err != nil {
-			var se *yaml.SyntaxError
-			if errors.As(err, &se) {
+			if se, ok := errors.AsType[*yaml.SyntaxError](err); ok {
 				return nil, false, fmt.Sprintf("line %d, column %d: %s", se.Line+1, se.Column, se.Msg)
 			}
 			return nil, false, err.Error()

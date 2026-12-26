@@ -70,7 +70,7 @@ func roomPages() []string {
 	table := "<table><caption>c</caption><thead><tr><th>a</th><th><a href='#x'>b1</a></th></tr></thead><tr><td colspan=3>x</td>" +
 		"<tr><tr><td rowspan=2>One two<td><a href=h>link</a><td><a href='q'>a<b>b</b></a><tfoot><tr><td>e&amp;f</td></tr></table>"
 	var pages []string
-	for _, name := range strings.Fields("html body div center main section article header footer aside nav form fieldset figure blockquote ul ol menu dir li dl dd dt " +
+	for name := range strings.FieldsSeq("html body div center main section article header footer aside nav form fieldset figure blockquote ul ol menu dir li dl dd dt " +
 		"details span font a b big em i s small strong u p pre button select template noscript svg object iframe textarea title summary h1 label del ins q custom-x table caption td tr") {
 		pages = append(pages, "<p>before</p><"+name+" id=n>"+table+"</"+name+"><p>after</p>"+table)
 	}

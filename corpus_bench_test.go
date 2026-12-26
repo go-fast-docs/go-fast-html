@@ -14,8 +14,8 @@ import (
 
 // The pages of a web crawl, for measuring speed and checking that a change
 // meant to be faster leaves the output as it was. GOFASTHTML_PAGES names a
-// file listing the pages, one path a line (bench/README.md makes one from
-// Common Crawl); without it these are skipped.
+// file listing the pages, one path a line (of any crawl,
+// such as Common Crawl); without it these are skipped.
 //
 //	GOFASTHTML_PAGES=all.list GOMAXPROCS=1 go test -run xxx -bench CorpusPages -benchtime 3x .
 //	GOFASTHTML_PAGES=all.list GOFASTHTML_IDENT=before.txt go test -run TestCorpusIdentity .

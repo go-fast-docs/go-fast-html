@@ -292,7 +292,7 @@ func Detect(name string, src []byte) string {
 var htmlTags = map[string]bool{}
 
 func init() {
-	for _, t := range strings.Fields("html head body title meta link script style div p br span a table tr td th " +
+	for t := range strings.FieldsSeq("html head body title meta link script style div p br span a table tr td th " +
 		"b i em strong u ul ol li h1 h2 h3 h4 h5 h6 img pre code blockquote form input section article nav header footer main") {
 		htmlTags[t] = true
 	}

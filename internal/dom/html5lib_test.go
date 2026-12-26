@@ -107,7 +107,7 @@ var svgAttrs = caseTable(`attributeName attributeType baseFrequency baseProfile 
 
 func caseTable(names string) map[string]string {
 	m := map[string]string{}
-	for _, n := range strings.Fields(names) {
+	for n := range strings.FieldsSeq(names) {
 		m[strings.ToLower(n)] = n
 	}
 	return m
@@ -202,7 +202,7 @@ func project(doc string, drop map[string]bool, doctype, cr bool) string {
 	}
 	// Lines, with the continuation lines of a text joined to it.
 	var lines []string
-	for _, l := range strings.Split(doc, "\n") {
+	for l := range strings.SplitSeq(doc, "\n") {
 		if !strings.HasPrefix(l, "| ") && len(lines) > 0 {
 			lines[len(lines)-1] += "\n" + l
 			continue
