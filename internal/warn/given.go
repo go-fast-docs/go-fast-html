@@ -1,3 +1,6 @@
+// Package warn counts what cleaning did to the text given of a value that
+// a bound cut, by this library's cleaning. What the libraries share in
+// saying what a document lost is go-fast-core's package loss.
 package warn
 
 import (
@@ -12,8 +15,8 @@ import (
 // it, kept the bytes of the cleaned text given, its first, and f the
 // cleaning. Text that is given nowhere raises no count, and neither does
 // what is removed after the last character kept. It is to this library's
-// cleaning, which collapses white space too, what go-fast-ooxml's
-// warn.CleanBounded is to core's alone.
+// cleaning, which collapses white space too, what loss.CleanBounded
+// is to core's alone.
 func Given(raw string, all clean.Counts, kept int, f func(string) (string, clean.Counts)) clean.Counts {
 	if all == (clean.Counts{}) || kept <= 0 {
 		return clean.Counts{}

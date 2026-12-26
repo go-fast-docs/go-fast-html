@@ -10,7 +10,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
+	"github.com/go-fast-docs/go-fast-core/loss"
 )
 
 // How JSON and YAML are cut by their structure. go-fast is not a text
@@ -247,7 +247,7 @@ type dSplitter struct {
 	spent        bool
 	// cuts names the table the text budget ended in, when it keeps rows
 	// (table).
-	cuts warn.TableCuts
+	cuts loss.TableCuts
 	// longPath: a path was longer than maxPath, and left out.
 	longPath bool
 	// cleaned is what cleaning did to the text given.

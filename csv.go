@@ -14,7 +14,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
+	"github.com/go-fast-docs/go-fast-core/loss"
 )
 
 // Bounds of comma- and tab-separated input. Each protects against one
@@ -106,7 +106,7 @@ func (e *Extractor) csv(ctx context.Context, doc *gofastcore.Document, src []byt
 	if err != nil {
 		return nil, err
 	}
-	warn.Cleaned(part.Warn, res.cleaned, "the fields")
+	loss.Cleaned(part.Warn, res.cleaned, "the fields")
 	if res.repaired > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputRepaired,
 			count(res.repaired, "row has", "rows have")+" a quote outside the rules of RFC 4180 (a quote inside an unquoted field, text after a closing quote, or a quoted field not closed before the end of the input); the quote inside a field was kept as text, the text after a closing quote was joined to the field, and an unclosed field runs to the end of the input")
@@ -223,7 +223,7 @@ type csvResult struct {
 	rowsLeft  int          // rows not read for it
 	// cuts names the table when the budget ended in it and it keeps
 	// rows: those read whole before the row that did not fit.
-	cuts warn.TableCuts
+	cuts loss.TableCuts
 }
 
 // readCSV reads the rows of text into one table block of part, however

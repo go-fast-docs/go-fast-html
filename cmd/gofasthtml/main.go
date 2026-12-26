@@ -81,7 +81,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		maxInput = flags.Int64("max-input-bytes", 0, "size of a file read (0: the default, 256 MiB; -1: no limit)")
 		maxBytes = flags.Int64("max-decoded-bytes", 0, "bytes decoded or decompressed from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)")
 		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)")
-		timeout  = flags.Duration("timeout", defaultTimeout, timeoutHelp)
+		timeout  = gofastcore.AddTimeoutFlag(flags, "")
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
 	)
@@ -263,7 +263,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			doc, err = readStdin(ctx, extractor, stdin, &o, *timeout)
 		} else {
 			o.Name = filepath.Base(path)
-			fctx, timed := startFile(ctx, *timeout)
+			fctx, timed := gofastcore.StartFile(ctx, *timeout, 0)
 			doc, err = extractor.ExtractFile(fctx, path, &o)
 			err = timed(err)
 			if err == nil && (*format == "markdown" || *format == "html") {
@@ -374,7 +374,7 @@ func readStdin(ctx context.Context, e *gofasthtml.Extractor, stdin io.Reader, o 
 	if err != nil {
 		return nil, err
 	}
-	fctx, timed := startFile(ctx, timeout)
+	fctx, timed := gofastcore.StartFile(ctx, timeout, 0)
 	doc, err := e.Extract(fctx, bytes.NewReader(b), int64(len(b)), o)
 	return doc, timed(err)
 }

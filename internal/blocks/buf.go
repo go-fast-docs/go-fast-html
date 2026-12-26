@@ -7,8 +7,8 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // buf collects the text of one block, with core's blocktext.Builder: it
@@ -155,8 +155,8 @@ func (b *buf) add(t string, ws dom.WS, h gofastcore.Display, verbatim bool) {
 // from U+0080 to U+009F it read as windows-1252 characters or replaced.
 // The caller counts it where the text is given (walker.count).
 func (b *buf) takeCounts() clean.Counts {
-	n := warn.Since(&b.t, b.taken)
-	b.taken = warn.Built(&b.t)
+	n := loss.Since(&b.t, b.taken)
+	b.taken = loss.Built(&b.t)
 	return n
 }
 

@@ -5,8 +5,8 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 const (
@@ -196,14 +196,14 @@ func (w *walker) table(n *dom.Node) {
 
 	// Place the cells on the grid. The table is a block, and each cell
 	// of its grid takes room, filled or not: the room is taken row by
-	// row as the rows are read (warn.RowFit; a table read whole has
+	// row as the rows are read (loss.RowFit; a table read whole has
 	// taken BlockCost, RowCost for each row and CellCost for each cell
 	// of its grid), and the cells' text as it is read, with DetailCost
 	// for a cell that has an entry in Table.Cells, its link. Where the
 	// text budget has no room for a row, or for the text of one of its
 	// cells, that row is left out, whole, the table is given with the
 	// rows before it, and the walk ends there.
-	fit := warn.RowFit{Budget: w.cfg.Budget}
+	fit := loss.RowFit{Budget: w.cfg.Budget}
 	// No more cells are placed than are read, or than there is room for.
 	cells := make([]placed, 0, min(int64(len(g.cells)), w.cfg.Budget.Left()/gofastcore.CellCost+1))
 	var busy []int // per column, the row up to which it is covered
