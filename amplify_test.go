@@ -208,7 +208,7 @@ func TestAmplification(t *testing.T) {
 		for _, per := range []int64{256, n} {
 			var sb strings.Builder
 			sb.WriteString("[r]: " + dest + "\n")
-			for i := int64(0); i < n; i++ {
+			for i := range n {
 				if i%per == 0 {
 					sb.WriteString("\n\n")
 				}

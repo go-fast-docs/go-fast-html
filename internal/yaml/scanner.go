@@ -126,7 +126,7 @@ func (s *scanner) isBlank(k int) bool { c := s.at(k); return c == ' ' || c == '\
 
 func (s *scanner) isBreak(k int) bool { c := s.at(k); return c == '\n' || c == '\r' }
 
-func (s *scanner) isBreakz(k int) bool { return s.isBreak(k) || s.pos+k >= len(s.src) }
+func (s *scanner) isBreakz() bool { return s.isBreak(0) || s.pos >= len(s.src) }
 
 func (s *scanner) isBlankz(k int) bool {
 	c := s.at(k)
@@ -298,9 +298,9 @@ func (s *scanner) saveKey() {
 
 // ---- indentation ----
 
-func (s *scanner) rollIndent(col int, kind tokenKind, m mark) bool {
+func (s *scanner) rollIndent(col int, kind tokenKind, m mark) {
 	if s.flowLevel > 0 || s.indent >= col {
-		return false
+		return
 	}
 	s.indents = append(s.indents, s.indent)
 	s.indent = col
@@ -308,7 +308,6 @@ func (s *scanner) rollIndent(col int, kind tokenKind, m mark) bool {
 		s.failDepth(m)
 	}
 	s.add(token{kind: kind, start: m, end: m})
-	return true
 }
 
 func (s *scanner) unrollIndent(col int) {
@@ -355,7 +354,7 @@ func (s *scanner) scanToNextToken() {
 				s.fail(s.here(), "a comment must be separated from other tokens by white space")
 				return
 			}
-			for !s.isBreakz(0) {
+			for !s.isBreakz() {
 				s.skip()
 			}
 		}
@@ -525,7 +524,7 @@ func (s *scanner) fetchDocIndicator(start bool) {
 	s.add(token{kind: k, start: m, end: s.here()})
 	if !start {
 		// Only a comment may follow "..." on its line.
-		s.endOfLine(m)
+		s.endOfLine()
 	}
 }
 
@@ -860,7 +859,7 @@ func (s *scanner) fetchDirective() {
 			s.fail(m, "did not find expected directive name")
 			return
 		}
-		for !s.isBreakz(0) && !(s.at(0) == '#' && s.isBlank(-1)) {
+		for !s.isBreakz() && !(s.at(0) == '#' && s.isBlank(-1)) {
 			s.skip()
 		}
 		for s.pos > m.pos && s.isBlank(-1) {
@@ -872,23 +871,23 @@ func (s *scanner) fetchDirective() {
 		return
 	}
 	t.end = s.here()
-	s.endOfLine(m)
+	s.endOfLine()
 	s.add(t)
 }
 
 // endOfLine accepts blanks and a comment up to a line break.
-func (s *scanner) endOfLine(m mark) {
+func (s *scanner) endOfLine() {
 	sp := s.skipBlanks()
 	if s.at(0) == '#' && !s.eof() {
 		if !sp {
 			s.fail(s.here(), "a comment must be separated from other tokens by white space")
 			return
 		}
-		for !s.isBreakz(0) {
+		for !s.isBreakz() {
 			s.skip()
 		}
 	}
-	if !s.isBreakz(0) {
+	if !s.isBreakz() {
 		s.fail(s.here(), "did not find expected comment or line break")
 	}
 }
@@ -1154,7 +1153,7 @@ func (s *scanner) fetchBlockScalar(literal bool) {
 	start := s.here()
 	s.skip()
 	chomp, incr := 0, 0
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		c := s.at(0)
 		if (c == '+' || c == '-') && chomp == 0 {
 			chomp = 1
@@ -1172,7 +1171,7 @@ func (s *scanner) fetchBlockScalar(literal bool) {
 		}
 	}
 	end := s.here()
-	s.endOfLine(start)
+	s.endOfLine()
 	if s.err != nil {
 		return
 	}
@@ -1182,10 +1181,7 @@ func (s *scanner) fetchBlockScalar(literal bool) {
 	minIndent := s.indent + 1
 	indent := -1
 	if incr > 0 {
-		indent = s.indent + incr
-		if indent < 0 {
-			indent = 0
-		}
+		indent = max(s.indent+incr, 0)
 	}
 	b := s.buf[:0]
 	lb, tb := s.lb[:0], s.tb[:0]
@@ -1210,7 +1206,7 @@ func (s *scanner) fetchBlockScalar(literal bool) {
 		tb = tb[:0]
 		leadingBlank = s.isBlank(0)
 		p := s.pos
-		for !s.isBreakz(0) {
+		for !s.isBreakz() {
 			s.skip()
 		}
 		b = append(b, s.src[p:s.pos]...)

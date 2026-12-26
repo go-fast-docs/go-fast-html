@@ -549,9 +549,9 @@ func field(b []byte) (string, []byte, bool) {
 // timing reads a timing line "start --> end settings". The timings are
 // written HH:MM:SS.mmm when both can be read, else as written.
 func timing(b []byte) (start, end, settings string, ok bool) {
-	i := bytes.Index(b, []byte("-->"))
-	l := bytes.TrimSpace(b[:i])
-	rest := bytes.TrimSpace(b[i+3:])
+	before, after, _ := bytes.Cut(b, []byte("-->"))
+	l := bytes.TrimSpace(before)
+	rest := bytes.TrimSpace(after)
 	e := rest
 	if j := bytes.IndexAny(rest, " \t"); j >= 0 {
 		e, rest = rest[:j], bytes.TrimSpace(rest[j:])
@@ -934,7 +934,7 @@ func annotation(t []byte) (string, int) {
 	}
 	b := newBuilder()
 	replaced := 0
-	for _, f := range bytes.Fields(t[i:]) {
+	for f := range bytes.FieldsSeq(t[i:]) {
 		b.t.Space()
 		for len(f) > 0 {
 			if f[0] == '&' {

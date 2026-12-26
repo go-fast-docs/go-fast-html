@@ -22,7 +22,7 @@ func verbatimAsIsBytes(s string) bool {
 // the bytes around the edges of what it looks for.
 func TestVerbatimAsIs(t *testing.T) {
 	base := []byte("function f(a) {\n\treturn a + 1; // ok\n}")
-	for c := 0; c < 256; c++ {
+	for c := range 256 {
 		for i := range 24 {
 			b := append([]byte(nil), base[:24]...)
 			b[i] = byte(c)

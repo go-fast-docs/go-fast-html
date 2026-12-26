@@ -127,10 +127,10 @@ func TestC1NotTheStandardsOwn(t *testing.T) {
 // sameLineSet reports whether a and b are the same lines in any order.
 func sameLineSet(a, b string) bool {
 	count := map[string]int{}
-	for _, l := range strings.Split(a, "\n") {
+	for l := range strings.SplitSeq(a, "\n") {
 		count[l]++
 	}
-	for _, l := range strings.Split(b, "\n") {
+	for l := range strings.SplitSeq(b, "\n") {
 		count[l]--
 	}
 	for _, n := range count {

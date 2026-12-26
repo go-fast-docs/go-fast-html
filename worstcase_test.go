@@ -2,6 +2,7 @@ package gofasthtml
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestWorstCase(t *testing.T) {
 		"nested lists":      strings.Repeat("<ul><li>", n) + "x",
 	}
 	// Markdown built to be costly; every case is read in every format.
-	for k, v := range map[string]string{
+	maps.Copy(cases, map[string]string{
 		"md quotes":     strings.Repeat(">", n) + " x\n" + strings.Repeat(strings.Repeat("> ", 90)+"y\n", 2000),
 		"md lists":      strings.Repeat(strings.Repeat("  ", 50)+"- x\n", 5000),
 		"md emphasis":   strings.Repeat("*a _b ", n),
@@ -74,9 +75,7 @@ func TestWorstCase(t *testing.T) {
 		"titles":        strings.Repeat(`<b aria-label="a" title="b" placeholder="c">x</b>`, n),
 		"txt long line": strings.Repeat("word ", n*4),
 		"txt blanks":    strings.Repeat("\n \n\f", n),
-	} {
-		cases[k] = v
-	}
+	})
 	for name, src := range cases {
 		for _, format := range []string{"html", "md", "txt"} {
 			t.Run(name+"/"+format, func(t *testing.T) {

@@ -3,6 +3,7 @@ package epub
 import (
 	"context"
 	"encoding/xml"
+	"slices"
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -203,12 +204,7 @@ func ReadNav(ctx context.Context, navPath string, b []byte) Navigation {
 				return false
 			}
 			v, _ := n.Attr("epub:type")
-			for _, f := range clean.Fields(v) {
-				if f == typ {
-					return true
-				}
-			}
-			return false
+			return slices.Contains(clean.Fields(v), typ)
 		})
 	}
 	if nav := navOf("toc"); nav != nil {

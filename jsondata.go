@@ -305,7 +305,7 @@ func (e *Extractor) jsonStructure(ctx context.Context, src []byte, m *charset.Ma
 		}
 	}
 	if lines {
-		s.closeVirtual(len(src))
+		s.closeVirtual()
 	}
 	if deep > 0 {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,

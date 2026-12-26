@@ -1,6 +1,7 @@
 package blocks
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/go-fast-docs/go-fast-core"
@@ -191,12 +192,12 @@ func (b *buf) openAnchor(id string) int {
 // element, unless the end of a block closed it; one that covers no text
 // yet stays open, for the text that follows.
 func (b *buf) closeAnchor(n int) {
-	for k := len(b.anchors) - 1; k >= 0; k-- {
-		if b.anchors[k].n == n {
-			if len(b.t.OpenText(b.anchors[k].h)) == 0 {
+	for k, v := range slices.Backward(b.anchors) {
+		if v.n == n {
+			if len(b.t.OpenText(v.h)) == 0 {
 				return
 			}
-			b.t.Close(b.anchors[k].h)
+			b.t.Close(v.h)
 			b.anchors = append(b.anchors[:k], b.anchors[k+1:]...)
 			return
 		}

@@ -1,6 +1,7 @@
 package blocks
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
@@ -76,12 +77,7 @@ func (w *walker) linkRef(href string) string {
 }
 
 func hasField(s, f string) bool {
-	for _, x := range clean.Fields(strings.ToLower(s)) {
-		if x == f {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(clean.Fields(strings.ToLower(s)), f)
 }
 
 // noteRefAt is a note reference: the id it points to, its text, and the

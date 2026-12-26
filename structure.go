@@ -1737,7 +1737,7 @@ func (s *dSplitter) openVirtual() {
 }
 
 // closeVirtual ends it at end.
-func (s *dSplitter) closeVirtual(end int) {
+func (s *dSplitter) closeVirtual() {
 	if len(s.stack) == 0 {
 		return
 	}

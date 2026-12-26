@@ -190,7 +190,7 @@ func TestCodeLocationOtherFormats(t *testing.T) {
 // linesIn reports whether the lines of text are in at, in order, each
 // whole but for the indentation and markup around it.
 func linesIn(at, text string) bool {
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		i := strings.Index(at, line)
 		if i < 0 {
 			return false

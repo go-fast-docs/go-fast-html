@@ -94,9 +94,6 @@ type Scanner struct {
 // New returns a scanner of src.
 func New(src []byte) *Scanner { return &Scanner{src: src} }
 
-// Pos is the offset the scanner has reached.
-func (s *Scanner) Pos() int { return s.pos }
-
 // Next returns the next token. At the top level, between values, it
 // skips white space and comments; when the input ends there it returns
 // ok false and a nil error. A syntax error is returned as *Error, and

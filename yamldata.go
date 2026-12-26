@@ -45,8 +45,7 @@ func (e *Extractor) yamlStructure(ctx context.Context, src []byte, m *charset.Ma
 			break
 		}
 		if err != nil {
-			var se *yaml.SyntaxError
-			if errors.As(err, &se) {
+			if se, ok := errors.AsType[*yaml.SyntaxError](err); ok {
 				return nil, se, nil
 			}
 			return nil, &yaml.SyntaxError{Msg: err.Error()}, nil
