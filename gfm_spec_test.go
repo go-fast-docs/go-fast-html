@@ -194,8 +194,8 @@ var gfmCodes = map[string]string{
 	"cm031":     "changed since CommonMark 0.29, on which the GFM spec is built: what is given is CommonMark 0.31.2's HTML for the example, which this package follows",
 	"align":     "a column's alignment (:-:) is not written: go-fast-core's table cells have no alignment, and the HTML is only read to extract the text",
 	"footnotes": "footnotes are written as DPUB-ARIA endnotes (a doc-noteref link to fn-N, a section of doc-endnote elements, no links back), which html's HTML reader reads as footnote blocks; cmark-gfm writes a section with a list and links back",
-	"tagfilter": "the disallowed raw HTML filter is not applied (README): raw HTML is read as a page's is",
-	"unused":    "a footnote definition nothing refers to is kept, at the end, as html keeps every definition (README); cmark-gfm leaves it out",
+	"tagfilter": "the disallowed raw HTML filter is not applied (docs/markdown.md): raw HTML is read as a page's is",
+	"unused":    "a footnote definition nothing refers to is kept, at the end, as html keeps every definition (docs/markdown.md); cmark-gfm leaves it out",
 	"cmark-gfm": "cmark-gfm's own autolinks beyond the GFM spec (mailto: and xmpp: addresses, an address after a quote); html links what the spec describes: an extended autolink at the start of a line, after white space or after one of * _ ~ (",
 }
 

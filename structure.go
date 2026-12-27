@@ -14,7 +14,7 @@ import (
 )
 
 // How JSON and YAML are cut by their structure. go-fast is not a text
-// splitter or chunker (core's README, Series conventions): nothing is cut
+// splitter or chunker (core's documentation, Series conventions): nothing is cut
 // by size or count.
 //
 // Each member of a document's top-level value (an object's or mapping's

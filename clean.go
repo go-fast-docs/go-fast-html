@@ -9,7 +9,7 @@ import (
 
 // The cleaning of text that does not go through core's blocktext: the
 // fields of a CSV file, plain text, JSON and YAML, metadata. What is done
-// to a character is core's rule (its README, Text conventions); what
+// to a character is core's rule (its documentation, Text conventions); what
 // differs from clean.AppendCounts is that a form feed or a vertical tab
 // is no line end here, and is dropped.
 

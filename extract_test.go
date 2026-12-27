@@ -181,7 +181,7 @@ func TestNotDeclaredNoReason(t *testing.T) {
 	// A comment's note and the stored part carry no reason, not even
 	// inside a hidden element. The note of an attribute's text carries
 	// its element's reason, as the element's content does (go-fast-core's
-	// README, note types; it carried none before 2026-12-13).
+	// documentation, note types; it carried none before 2026-12-13).
 	doc := extract(t, "<div hidden><!-- c --><b title='tip'>x</b><input type=hidden value=v><script>s()</script></div>", nil)
 	tips := 0
 	for _, b := range doc.AllBlocks() {
@@ -810,7 +810,7 @@ func TestScriptCounting(t *testing.T) {
 }
 
 // TestOneWarningPerCode: a shared code is raised once on a part (core's
-// README, Warnings), its messages joined, at the highest severity;
+// documentation, Warnings), its messages joined, at the highest severity;
 // part.no_text is info.
 func TestOneWarningPerCode(t *testing.T) {
 	// Bytes not valid UTF-8, and a character reference to no character.

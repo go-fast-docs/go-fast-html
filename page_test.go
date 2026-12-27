@@ -107,7 +107,7 @@ func TestLongNotesNoReason(t *testing.T) {
 // A comment inside a hidden element gets no reason: it is a note, and the
 // element's declaration is about its displayed content. The note of an
 // attribute's text carries the reason of the element the attribute is
-// on (go-fast-core's README, note types; none before 2026-12-13), so
+// on (go-fast-core's documentation, note types; none before 2026-12-13), so
 // that a hidden element's label is not given as shown.
 func TestNotesInsideHiddenNoReason(t *testing.T) {
 	doc := extract(t, `<p>Hi</p><span hidden><!--lit-part Pz0gobCCM4E=--></span>`+

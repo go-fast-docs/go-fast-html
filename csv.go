@@ -227,7 +227,7 @@ type csvResult struct {
 }
 
 // readCSV reads the rows of text into one table block of part, however
-// many there are: go-fast does not split a table by size (core's README,
+// many there are: go-fast does not split a table by size (core's documentation,
 // Series conventions). Each row's bytes in the input, the record without
 // its line end, are in Table.RowLocs; source maps an offset in text to
 // one in the input. It reads the text twice: once to count the rows and

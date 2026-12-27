@@ -32,5 +32,5 @@
 // that reason (hidden, no_ink); nothing else about display is judged, and
 // stylesheets and scripts are not evaluated. Script and style text is read
 // as data into the stored part and never run. Nothing the page refers to
-// is fetched. See the README for the mapping, the warnings and the limits.
+// is fetched. See the files in docs for the mapping, the warnings and the limits.
 package gofasthtml
