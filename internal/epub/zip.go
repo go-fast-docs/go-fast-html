@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package epub reads the container of an EPUB 2 or 3 publication: the zip
 // archive, META-INF/container.xml, the package document (OPF) with its
 // metadata, manifest and spine, the navigation (EPUB 3 nav document or

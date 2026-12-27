@@ -8,6 +8,9 @@ Licensed under the Apache License, Version 2.0 (see LICENSE). The licence
 does not cover the go-fast name and logo; what they may be used for is in
 https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md
 
+The copyright line at the top of a source file is for its code. Data in it
+that comes from elsewhere keeps the terms named below.
+
 Data tables taken from specifications:
 
 The character encodings are decoded by go-fast-core's charset package,

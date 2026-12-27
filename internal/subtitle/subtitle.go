@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package subtitle reads SubRip (.srt) and WebVTT (.vtt) text, decoded to
 // UTF-8, into cues and the other blocks of the file, with their offsets in
 // that text. Nothing is fetched or run.

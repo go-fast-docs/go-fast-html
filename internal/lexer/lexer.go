@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package lexer is an HTML tokenizer following the WHATWG HTML standard,
 // section 13.2.5 "Tokenization", for the states that decide what text a
 // document holds: data, RCDATA, RAWTEXT, script data with its escaped

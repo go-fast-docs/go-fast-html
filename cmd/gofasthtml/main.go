@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Command gofasthtml extracts HTML, XHTML, Markdown, plain text, EPUB,
 // CSV, TSV, notebooks, JSON, YAML, MHTML, SubRip and WebVTT files into
 // the shared document model of the go-fast libraries and prints them as

@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package jsonscan reads the tokens of JSON text with their byte offsets,
 // in one pass and without building values: the structure of a document
 // (objects, arrays, members, scalars) and where each piece is.

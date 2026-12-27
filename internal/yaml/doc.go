@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package yaml is a streaming, event-based parser of YAML 1.2.2 that gives
 // every node its place in the input.
 //

@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package gofasthtml extracts HTML and XHTML, Markdown, plain text, EPUB,
 // comma- and tab-separated values, Jupyter notebooks, JSON and YAML, web
 // pages saved as one file (MHTML) and subtitles (SubRip, WebVTT) into the

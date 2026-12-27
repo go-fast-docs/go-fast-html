@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package css reads the declarations of an inline style attribute that
 // say how content is displayed: display, visibility, opacity, the alpha of
 // the text colour, white-space and image-orientation. Nothing is measured
