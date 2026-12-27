@@ -98,7 +98,7 @@ const (
 //	child.encrypted           an embedded document of an EPUB is encrypted
 //	                          and was not opened
 //
-// The README's Warnings section says when each is raised.
+// docs/warnings.md says when each is raised.
 //
 // ErrEncodingUnknown is returned for text that declares no encoding, is
 // not valid UTF-8, and whose bytes are not certainly one of the encodings
@@ -370,7 +370,7 @@ func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts
 	doc, err := e.extract(ctx, r, size, opts)
 	if doc != nil {
 		// A shared code is raised once on a part or on the document (core's
-		// README, Warnings).
+		// documentation, Warnings).
 		doc.Warnings = oneWarningPerCode(doc.Warnings)
 		for i := range doc.Parts {
 			doc.Parts[i].Warnings = oneWarningPerCode(doc.Parts[i].Warnings)
@@ -1020,7 +1020,7 @@ func given(values []md.Value, text *gofastcore.TextBudget) *lexer.Given {
 func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageConfig, t *tally) {
 	opts, res := pc.opts, w.res
 	if n := w.flattened + res.FrameFlattened; n > 0 {
-		// A bound that cuts the structure: limit.exceeded (core's README,
+		// A bound that cuts the structure: limit.exceeded (core's documentation,
 		// Bounded input), naming what was flattened.
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("elements are nested deeper than the limit (Extractor.MaxDepth, %d) or more than %d are open at once: the content of %s at the limit was placed beside it, not inside; the text is all there, with its display reasons, but not the nesting below the limit",
@@ -1142,7 +1142,7 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 		// A block that is not a picture's is content. An image block,
 		// with alt text or without, and with ImagesNone the note of an
 		// image's alt text, are the picture's: the alt text is the
-		// image's, not text of the part (go-fast-core's README,
+		// image's, not text of the part (go-fast-core's documentation,
 		// part.image_only).
 		switch {
 		case len(part.Blocks) > res.Pictures:

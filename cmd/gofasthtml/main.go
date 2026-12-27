@@ -85,7 +85,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
 	)
-	// The flags shared by every go-fast command (go-fast-core's README, "Commands").
+	// The flags shared by every go-fast command (go-fast-core's documentation, "Commands").
 	gofastcore.AddSpansFlag(flags, "")
 	pictures := imagefile.AddFlags(flags, "a page's picture is most often an address, which is not fetched, and has bytes only where the file holds them")
 	renderFlags := gofastcore.AddRenderFlags(flags)

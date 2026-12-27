@@ -273,12 +273,12 @@ var checkedCodes = map[string]string{
 // not check, but that each such example still differs.
 var uncheckedCodes = map[string]string{
 	"fragment":   "a fragment test (innerHTML in a context element): the builder parses whole documents only, and html never parses a fragment",
-	"scripting":  "a test of the parse with scripting on: html runs no script and reads noscript with scripting off, as its content (README, Tree)",
+	"scripting":  "a test of the parse with scripting on: html runs no script and reads noscript with scripting off, as its content (docs/html.md, Tree)",
 	"frameset":   "a frameset document: the builder builds no frameset (frameset and frame tags are ignored, and nothing replaces the body); a frameset holds no text, its frames are other documents",
-	"template":   "a template's content: the standard parses it with insertion modes of its own (a table part in a template is kept, and so on); the builder reads it as an element's content, which html marks hidden (README, template)",
-	"adoption":   "misnested formatting elements: the builder's adoption agency algorithm is simplified (README, Tree): when a block opened inside the formatting element, the element is taken off the stack and not split and moved, so the block and its text stay where they stand",
+	"template":   "a template's content: the standard parses it with insertion modes of its own (a table part in a template is kept, and so on); the builder reads it as an element's content, which html marks hidden (docs/html.md, template)",
+	"adoption":   "misnested formatting elements: the builder's adoption agency algorithm is simplified (docs/html.md, Tree): when a block opened inside the formatting element, the element is taken off the stack and not split and moved, so the block and its text stay where they stand",
 	"pi":         "a processing instruction (<?...>): read as a bogus comment, which html stores as a markup comment; these tests expect a processing-instruction node",
-	"nul":        "U+0000 is kept in the tree where the standard drops it or reads it as U+FFFD; html removes it from text when it makes blocks, counted in text.control_characters_removed (README)",
+	"nul":        "U+0000 is kept in the tree where the standard drops it or reads it as U+FFFD; html removes it from text when it makes blocks, counted in text.control_characters_removed (docs/warnings.md)",
 	"quirks":     "a document in quirks mode (the builder reads no DOCTYPE, so it always follows the no-quirks rules): there <table> does not close an open p",
 	"head":       "content the standard moves to the head or the html element (head elements after </head>, comments and white space after </body> or </html>) stays where it stands",
 	"attrs":      "attributes of a second html or body tag are not added to the first element, as the standard adds them; the tag is ignored",

@@ -11,7 +11,7 @@ import (
 )
 
 // TestCommandStoredKinds checks every form of the -stored flag
-// (go-fast-core's README, "Commands"): markup comments are stored data, shown only when
+// (go-fast-core's documentation, "Commands"): markup comments are stored data, shown only when
 // asked for, by -stored or -stored=markup_comment.
 func TestCommandStoredKinds(t *testing.T) {
 	dir := t.TempDir()
