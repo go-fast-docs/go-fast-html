@@ -12,6 +12,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/subtitle"
 	"github.com/go-fast-docs/go-fast-html/internal/warn"
@@ -244,9 +245,9 @@ func (e *Extractor) subtitles(ctx context.Context, doc *gofastcore.Document, src
 			count(c.anchors, "cue has an identifier", "cues have an identifier")+fmt.Sprintf(" longer than %d bytes, not used as Loc.Anchor", blocks.MaxAnchor))
 	}
 	if spent {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(part.Kind, warn.TableCuts{}))
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(part.Kind, loss.TableCuts{}))
 	}
-	warn.Cleaned(part.Warn, c.cleaned, "")
+	loss.Cleaned(part.Warn, c.cleaned, "")
 	if c.replaced > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs,
 			replacedMessage(c.replaced))

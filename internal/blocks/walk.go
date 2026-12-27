@@ -19,10 +19,10 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/dom"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // Config says what to produce.
@@ -74,8 +74,8 @@ type Result struct {
 	Cut    bool // the text budget ran out; the blocks stop there
 	// Tables names the table the text budget ended in, when it ended in
 	// one that keeps rows: the rows read whole before the row it ended
-	// in (warn.TableCuts).
-	Tables   warn.TableCuts
+	// in (loss.TableCuts).
+	Tables   loss.TableCuts
 	Active   Acts // active content, by kind
 	External Refs // resources the page loads from elsewhere, by kind
 	// Inline counts the resources the page gives in a data: address and

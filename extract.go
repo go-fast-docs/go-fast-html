@@ -18,6 +18,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/css"
@@ -25,7 +26,6 @@ import (
 	"github.com/go-fast-docs/go-fast-html/internal/epub"
 	"github.com/go-fast-docs/go-fast-html/internal/lexer"
 	"github.com/go-fast-docs/go-fast-html/internal/md"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/xmldecl"
 )
 
@@ -661,7 +661,7 @@ func (t *tally) pictures(ctx context.Context, doc *gofastcore.Document, opts *go
 
 // finish adds the document's warnings.
 func (t *tally) finish(doc *gofastcore.Document) {
-	warn.Cleaned(doc.Warn, t.cleaned, "the document's metadata and outline")
+	loss.Cleaned(doc.Warn, t.cleaned, "the document's metadata and outline")
 	if len(t.detected) == 1 && t.detectedCount[t.detected[0]] == 1 {
 		doc.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextEncodingDetected,
 			fmt.Sprintf("no encoding is declared and the text is not UTF-8; it was read as %s, recognised from its bytes; "+
@@ -1109,7 +1109,7 @@ func (e *Extractor) report(part *gofastcore.Part, w walked, cut bool, pc pageCon
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			count(res.AnchorSpansLeftOut, "id inside a block has", "ids inside a block have")+fmt.Sprintf(" no anchor span: %d were open, or waiting for text, at once", blocks.MaxOpenAnchors))
 	}
-	warn.Cleaned(part.Warn, res.Cleaned, "")
+	loss.Cleaned(part.Warn, res.Cleaned, "")
 	// Worded as go-fast-xml words MathML it reads as plain text. What the
 	// page gives in a data: address and is not read is counted too.
 	if res.MathML > 0 || res.Inline.Total() > 0 {
@@ -1199,7 +1199,7 @@ func labelList(l blocks.Labels, quoted bool) string {
 // that, is named first with its last row (cuts), in the words of
 // go-fast-ooxml, go-fast-msbin and go-fast-xml: "the table is cut off
 // after its row 21; the body is cut off there".
-func textCutMessage(k gofastcore.PartKind, cuts warn.TableCuts) string {
+func textCutMessage(k gofastcore.PartKind, cuts loss.TableCuts) string {
 	return gofastcore.TextLimitMessage(cuts.Message("the " + k.String() + " is cut off there"))
 }
 

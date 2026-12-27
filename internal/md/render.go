@@ -410,7 +410,7 @@ func (r *renderer) block(b *block, tight bool) {
 			// its tr maps to the end of its line, not the next row's start.
 			r.o.B = append(r.o.B, '\n')
 			// A row takes RowCost and CellCost for each column of the
-			// grid, its cells' text besides (warn.RowFit).
+			// grid, its cells' text besides (loss.RowFit).
 			if r.plain {
 				r.room -= gofastcore.RowCost + gofastcore.CellCost*int64(b.cols)
 				r.o.Full = r.room < 0

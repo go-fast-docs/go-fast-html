@@ -13,8 +13,8 @@ import (
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/entity"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 )
 
 // MaxText bounds the text of one cue or block: past it the text is cut,
@@ -638,12 +638,12 @@ func newBuilder() *builder {
 
 // reset readies the builder for the next item, after finish.
 func (w *builder) reset() {
-	w.cut, w.before, w.replaced = false, warn.Built(&w.t), 0
+	w.cut, w.before, w.replaced = false, loss.Built(&w.t), 0
 	w.t.Flags, w.t.KeepIndent = clean.Ligatures, false
 }
 
 // counts returns what cleaning did to the item's text.
-func (w *builder) counts() clean.Counts { return warn.Since(&w.t, w.before) }
+func (w *builder) counts() clean.Counts { return loss.Since(&w.t, w.before) }
 
 // text appends text that has no markup, up to MaxText.
 func (w *builder) text(p []byte) {

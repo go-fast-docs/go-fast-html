@@ -11,8 +11,8 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-html/internal/jsonscan"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
 	"github.com/go-fast-docs/go-fast-html/internal/yaml"
 )
 
@@ -134,7 +134,7 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 						" in the file (control characters but tab and line breaks, U+FFFE, U+FFFF), read as the text around them")
 			}
 		}
-		warn.Cleaned(part.Warn, s.cleaned, "")
+		loss.Cleaned(part.Warn, s.cleaned, "")
 		if len(part.Blocks) == 0 && !cut && !s.spent {
 			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "no text")
 		}
@@ -215,9 +215,9 @@ func (e *Extractor) dataText(ctx context.Context, doc *gofastcore.Document, src 
 	if spent {
 		text.Exhaust()
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			textCutMessage(part.Kind, warn.TableCuts{})+" ("+count(dataLinesFrom(decoded, emitted), "line", "lines")+" not read)")
+			textCutMessage(part.Kind, loss.TableCuts{})+" ("+count(dataLinesFrom(decoded, emitted), "line", "lines")+" not read)")
 	}
-	warn.Cleaned(part.Warn, cleaned, "")
+	loss.Cleaned(part.Warn, cleaned, "")
 	if len(part.Blocks) == 0 && !cut && !spent {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "no text")
 	}

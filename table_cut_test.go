@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
+	"github.com/go-fast-docs/go-fast-core/loss"
 )
 
 // cutRows is a table's rows in HTML: n rows of three cells.
@@ -270,7 +270,7 @@ func TestTableCutEveryFormat(t *testing.T) {
 // The warning that the text budget cut a chapter off says of its name
 // too when it names a table.
 func TestNameLeftOutAfterATableCut(t *testing.T) {
-	var cuts warn.TableCuts
+	var cuts loss.TableCuts
 	cuts.Cut(3)
 	p := gofastcore.Part{Kind: gofastcore.PartChapter, Number: 1}
 	p.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, textCutMessage(p.Kind, cuts))

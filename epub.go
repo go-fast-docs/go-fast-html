@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-html/internal/blocks"
 	"github.com/go-fast-docs/go-fast-html/internal/epub"
@@ -306,7 +307,7 @@ func (e *Extractor) epub(ctx context.Context, doc *gofastcore.Document, src []by
 		if part.Name != "" && !text.Take(len(part.Name)) {
 			part.Name, nameCut = "", true
 		} else {
-			warn.Cleaned(part.Warn, nameCleaned, "the chapter's title")
+			loss.Cleaned(part.Warn, nameCleaned, "the chapter's title")
 		}
 		switch {
 		case nameCut:

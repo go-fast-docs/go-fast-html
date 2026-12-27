@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-html/internal/warn"
+	"github.com/go-fast-docs/go-fast-core/loss"
 )
 
 // plainText splits decoded plain text into paragraphs at blank lines and
@@ -26,7 +26,7 @@ func plainText(ctx context.Context, src []byte, source func(int) int64, budget *
 	// and blank lines read; a paragraph the budget leaves out is not
 	// given, and its are not counted.
 	var pending, cleaned clean.Counts
-	defer func() { warn.Cleaned(part.Warn, cleaned, "") }()
+	defer func() { loss.Cleaned(part.Warn, cleaned, "") }()
 	flush := func() bool {
 		text := clean.TrimSpaceBytes(buf)
 		buf = buf[:0]
