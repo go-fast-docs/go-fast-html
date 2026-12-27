@@ -1,5 +1,12 @@
 go-fast-html
-Copyright (c) 2025 Andrew O'Shei. MIT License (see LICENSE).
+Copyright 2025-2026 Andrew O'Shei
+
+This product includes go-fast-html, created by Andrew O'Shei
+(https://github.com/go-fast-docs/go-fast-html).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). The licence
+does not cover the go-fast name and logo; what they may be used for is in
+https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md
 
 Data tables taken from specifications:
 

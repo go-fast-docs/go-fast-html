@@ -95,4 +95,4 @@ The documentation of each function is on [pkg.go.dev](https://pkg.go.dev/github.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The table of named characters is from the WHATWG HTML Living Standard; see [NOTICE](NOTICE).
+Apache License 2.0, see [LICENSE](LICENSE), with the credits to keep in [NOTICE](NOTICE). Releases up to v0.20.3 were published under the MIT License and stay under it. The licence does not cover the go-fast name and logo: [TRADEMARKS.md](https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md) says what they may be used for. The table of named characters is from the WHATWG HTML Living Standard, through go-fast-core, whose NOTICE has its terms.
