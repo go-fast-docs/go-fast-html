@@ -2,7 +2,7 @@
 
 Reads web pages, Markdown, e-books, tables, notebooks, data files and subtitles into structured documents. It has its own HTML5 parser, and uses the standard library and go-fast-core only.
 
-**Status: v0.20.3 (2026-12-27), on go-fast-core v0.16.0 (schema 0.5).** The module is before v1.0: a minor version may change the Go API. What changed in each release is in [CHANGELOG.md](CHANGELOG.md), and what is not yet released in [`changelog.d`](changelog.d).
+**Status: v0.21.0 (2026-12-27), on go-fast-core v0.19.0 (schema 0.5).** The module is before v1.0: a minor version may change the Go API. What changed in each release is in [CHANGELOG.md](CHANGELOG.md), and what is not yet released in [`changelog.d`](changelog.d).
 
 ## What it reads
 
@@ -56,6 +56,7 @@ curl -s https://example.com | gofasthtml -as html -format text -
 | `-images` | `meta` (the default): a block for each picture. `data`: the bytes too, in JSON. `files`: pictures saved to files that the output links to. `none`: no pictures |
 | `-spans` | bold, italic and links as spans in JSON; Markdown and HTML have them anyway |
 | `-exclude-display` | leave out what the file declares hidden or drawn with no ink |
+| `-exclude-notes` | leave out comments, deleted text and other notes |
 | `-stored` | include what the file keeps but shows nowhere (scripts, styles, comments) |
 | `-charset` | the character set, where the file declares none |
 | `-timeout 10s` | the longest one file may take (30 s by default) |
