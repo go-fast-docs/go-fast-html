@@ -1,7 +1,0 @@
-- **A test of the JSON scanner's time no longer fails on a busy machine.** It compared two times; it now has a fixed limit on a larger input.
-- **The comparison with other tools is the one of the series.** The older one of this repository (`bench/`) is removed; the README links to the figures measured with gofast v0.16.0.
-- **The README lists every option of the command.**
-- **`SECURITY.md`** says what the library promises about files from strangers, what it leaves to the caller, and how to report a problem.
-- **Comments and names say what is so now.** Comments that named phases of the work, tests that no longer exist or people are corrected, and parameters, results and functions nothing used are gone.
-- **The code is written as Go 1.26 has it.** `go fix` was run over it (`min` and `max`, ranges over numbers and the like). Nothing it gives changes.
-- **The workflow that fuzzes is named Weekly.** It was still named Nightly, and has run once a week since 2026-12-24.
