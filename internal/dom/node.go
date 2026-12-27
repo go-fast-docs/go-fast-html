@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package dom builds a document tree from HTML tokens, recovering from tag
 // soup the way the WHATWG HTML standard's tree construction does for the
 // cases that change what text belongs where: implied end tags (p, li, dd,

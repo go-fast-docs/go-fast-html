@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package blocks turns an HTML document tree into the blocks of the
 // shared model: headings, paragraphs, list items, tables, code, quotes,
 // captions, images, comments and form values, with white space collapsed

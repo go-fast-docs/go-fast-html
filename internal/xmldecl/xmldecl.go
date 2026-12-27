@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package xmldecl decides the character encoding of an XML document as
 // XML 1.0 (appendix F) and the XHTML parsers of browsers do: a byte order
 // mark, else UTF-16 by a first '<' with a zero byte beside it, else the

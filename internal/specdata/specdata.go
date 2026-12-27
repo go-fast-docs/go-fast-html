@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package specdata gives the tests of this module the conformance test
 // data they read from outside the repository: the files that
 // testdata/spec-data.tsv lists, each pinned by address and SHA-256, which

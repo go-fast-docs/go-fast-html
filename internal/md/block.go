@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package md parses Markdown, following the block and inline structure of
 // CommonMark 0.31 (with the GFM tables, strikethrough, task lists and
 // extended autolinks), and renders it to HTML as a CommonMark renderer

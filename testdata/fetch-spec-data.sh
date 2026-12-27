@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Downloads the conformance test data that testdata/spec-data.tsv lists
 # (the CommonMark and GFM specs, the html5lib tree-construction tests)
 # into a directory outside the repository, and checks each file's SHA-256.

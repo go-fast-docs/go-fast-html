@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package warn counts what cleaning did to the text given of a value that
 // a bound cut, by this library's cleaning. What the libraries share in
 // saying what a document lost is go-fast-core's package loss.
